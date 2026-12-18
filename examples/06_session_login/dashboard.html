@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sessions</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body class="page">
+    <main class="shell">
+        <section class="hero">
+            <h1 id="user"></h1>
+            <form method="post" action="/logout">
+                <button class="button">Logout</button>
+            </form>
+            <output id="message"></output>
+        </section>
+        <form class="card form-stack" method="post" action="/data">
+            <label>Name <input name="label" required maxlength="79"></label>
+            <label>Value <input name="value" required maxlength="79"></label>
+            <button class="button">Save</button>
+        </form>
+        <section class="panel">
+            <h2>Server Data</h2>
+            <dl id="items"></dl>
+        </section>
+    </main>
+    <template id="item">
+        <div>
+            <dt></dt>
+            <dd></dd>
+        </div>
+    </template>
+    <script src="/client.js"></script>
+</body>
+</html>

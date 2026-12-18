@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en" translate>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Syphax-Web Live Queue</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body class="page">
+    <main class="shell wide">
+        <nav class="nav"></nav>
+        <section class="hero">
+            <h1>Interactive work queue</h1>
+            <p id="visit"></p>
+            <button commandfor="help" command="show-modal">How it works</button>
+            <dialog id="help">
+                <p>Add work or filter by name, owner or priority.</p>
+                <form method="dialog"><button>Close</button></form>
+            </dialog>
+        </section>
+
+        <section class="grid two">
+            <form id="add" class="card form-stack" method="post" action="/items">
+                <label>Name <input name="name" required maxlength="79"></label>
+                <label>Owner <input name="owner" required maxlength="47"></label>
+                <label>Priority
+                    <select name="severity">
+                        <option value="Low">Low</option>
+                        <option value="Medium" selected>Medium</option>
+                        <option value="High">High</option>
+                    </select>
+                </label>
+                <button class="button" disabled>Add</button>
+            </form>
+            <form id="filter" class="card form-stack" action="/">
+                <input type="hidden" name="lang">
+                <label>Filter <input type="search" name="q" maxlength="127"></label>
+                <button class="button">Filter</button>
+            </form>
+        </section>
+
+        <section class="panel">
+            <h2>Queue</h2>
+            <output id="message"></output>
+            <ul id="items" translate="no"></ul>
+            <p id="empty" hidden>No matching work items.</p>
+        </section>
+    </main>
+
+    <template id="language">
+        <a href="" translate="no"></a>
+    </template>
+    <template id="item">
+        <li class="table-row">
+            <span class="name"></span>
+            <span class="owner"></span>
+            <span class="severity pill"></span>
+        </li>
+    </template>
+    <script src="/client.js"></script>
+</body>
+</html>

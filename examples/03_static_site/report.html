@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en" translate>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Static Report</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body class="page">
+    <main class="shell wide">
+        <nav class="nav">
+            <a id="overview" href="/">Overview</a>
+            <a id="report" href="/report">Report</a>
+            <a href="/status.json">JSON</a>
+            <a id="about" href="/about.txt">Text</a>
+        </nav>
+        <h1>Static Report</h1>
+        <section class="status-grid">
+            <div class="metric">
+                <span>Routes</span><strong>5</strong><small>HTML, JSON, text, and CSS responses</small>
+            </div>
+            <div class="metric">
+                <span>Mode</span><strong>TLS</strong><small>OpenSSL-backed HTTPS listener</small>
+            </div>
+            <div class="metric">
+                <span>State</span><strong>Static</strong><small>No mutable server data</small>
+            </div>
+        </section>
+        <table class="panel">
+            <thead>
+                <tr><th>Area</th><th>Signal</th><th>Owner</th></tr>
+            </thead>
+            <tbody>
+                <tr><td>Routing</td><td>Healthy</td><td>Core</td></tr>
+                <tr><td>Assets</td><td>Scoped</td><td>Web</td></tr>
+                <tr><td>TLS</td><td>HTTP/1.1 ALPN</td><td>Transport</td></tr>
+            </tbody>
+        </table>
+    </main>
+    <template id="language">
+        <a href="" translate="no"></a>
+    </template>
+    <script src="/client.js"></script>
+</body>
+</html>

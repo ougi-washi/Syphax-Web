@@ -58,7 +58,6 @@ dkms.conf
 build/
 build-*/
 bin/
-Testing/
 .cache/
 .codex
 .codex/

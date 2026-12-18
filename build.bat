@@ -136,11 +136,6 @@ if "%postgres%"=="1" (
   set "postgres_value=OFF"
 )
 
-if not exist "lib\syphax\s_array.h" (
-  git submodule update --init --recursive
-  if errorlevel 1 exit /b 1
-)
-
 if "%clean%"=="1" (
   if exist "%build_dir%" rmdir /s /q "%build_dir%"
 )
@@ -157,7 +152,7 @@ goto configure
 
 :refresh_bin
 echo Refreshing shared bin outputs for %build_dir% (%build_type%, TLS=%tls_value%, CRYPTO=%crypto_value%, SQLITE=%sqlite_value%, POSTGRES=%postgres_value%)
-del /q "bin\01_http.exe" "bin\02_https.exe" "bin\03_static_site.exe" "bin\04_live_queue.exe" "bin\05_folder_app.exe" "bin\06_session_login.exe" "bin\07_database.exe" "bin\syphax_web_tests.exe" >nul 2>nul
+del /q "bin\01_http.exe" "bin\02_https.exe" "bin\03_static_site.exe" "bin\04_live_queue.exe" "bin\05_folder_app.exe" "bin\06_session_login.exe" "bin\07_database.exe" >nul 2>nul
 
 :configure
 echo Configuring %build_dir% (%build_type%, TLS=%tls_value%, CRYPTO=%crypto_value%, SQLITE=%sqlite_value%, POSTGRES=%postgres_value%)
@@ -165,7 +160,6 @@ cmake -S . -B "%build_dir%" ^
   -DCMAKE_BUILD_TYPE="%build_type%" ^
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON ^
   -DSYPHAX_WEB_BUILD_EXAMPLES=ON ^
-  -DSYPHAX_WEB_BUILD_TESTS=ON ^
   -DSYPHAX_WEB_ENABLE_TLS="%tls_value%" ^
   -DSYPHAX_WEB_ENABLE_CRYPTO="%crypto_value%" ^
   -DSYPHAX_WEB_ENABLE_SQLITE="%sqlite_value%" ^

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Syphax-Web Folder App</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body class="page">
+  <main class="shell wide app-shell">
+    <section class="hero compact">
+      <span class="kicker secure">Folder App</span>
+      <h1>Release workspace</h1>
+      <p class="lead">Check the connection and manage release tasks in this browser session.</p>
+    </section>
+    <section class="grid two">
+      <article class="card">
+        <h2>Transport</h2>
+        <a href="/api/summary">Open API summary</a>
+      </article>
+      <article class="card">
+        <h2>Checklist</h2>
+        <form method="post" action="/tasks" class="app-form">
+          <input name="task" required maxlength="120" aria-label="Release task" placeholder="Add a release task">
+          <button class="button">Add</button>
+        </form>
+        <a href="/tasks">View checklist</a>
+      </article>
+    </section>
+  </main>
+</body>
+</html>

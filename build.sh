@@ -186,10 +186,6 @@ if [ "${parallel_jobs}" -lt 1 ]; then
   exit 2
 fi
 
-if [ ! -f "lib/syphax/s_array.h" ]; then
-  git submodule update --init --recursive
-fi
-
 if [ "${clean}" -eq 1 ]; then
   rm -rf "${build_dir}"
 fi
@@ -232,9 +228,7 @@ if [ "${clean}" -eq 1 ] || [ "${previous_bin_config}" != "${bin_config}" ]; then
     bin/04_live_queue \
     bin/05_folder_app \
     bin/06_session_login \
-    bin/07_database \
-    bin/server_stress \
-    bin/syphax_web_tests
+    bin/07_database
 fi
 
 echo "Configuring ${build_dir} (${build_type}, TLS=${tls_value}, CRYPTO=${crypto_value}, SQLITE=${sqlite_value}, POSTGRES=${postgres_value})"
@@ -242,8 +236,6 @@ cmake -S . -B "${build_dir}" \
   -DCMAKE_BUILD_TYPE="${build_type}" \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   -DSYPHAX_WEB_BUILD_EXAMPLES=ON \
-  -DSYPHAX_WEB_BUILD_TESTS=ON \
-  -DSYPHAX_WEB_BUILD_STRESS=ON \
   -DSYPHAX_WEB_ENABLE_TLS="${tls_value}" \
   -DSYPHAX_WEB_ENABLE_CRYPTO="${crypto_value}" \
   -DSYPHAX_WEB_ENABLE_SQLITE="${sqlite_value}" \

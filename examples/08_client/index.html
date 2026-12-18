@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clinic schedule</title>
+<style>
+  body { font: 1rem/1.5 system-ui; color: #173b45; max-width: 72rem; margin: 3rem auto; padding: 0 1rem }
+  button { color: inherit; font: inherit; background: #edf4f5; border: 0; padding: .5rem .75rem; cursor: pointer }
+  button:hover, [aria-selected=true] { color: white; background: #08665f }
+  nav { margin: 1.5rem 0 .6rem }
+  #schedule { overflow: auto }
+  .sw-month { min-width: 56rem; gap: .3rem }
+  .sw-date { border: 1px solid #d4e1e2; min-height: 6rem; padding: .35rem }
+  .sw-date-label { display: block; width: 100%; font-size: .9rem }
+  .sw-slot-row { border-bottom: 1px solid #d4e1e2 }
+  .sw-item { display: inline-block; padding: .4rem; color: #075b56; background: #d4f3e9 }
+  dialog { border: 1px solid #bed0d3; color: inherit; padding: 2rem }
+</style>
+<h1>Clinic schedule</h1>
+<div id="views" role="tablist" aria-label="Schedule views">
+  <button role="tab" id="visits" aria-controls="bookings" aria-selected="true">Appointments</button>
+  <button role="tab" id="info" aria-controls="hours">Hours</button>
+</div>
+<section id="bookings">
+  <nav aria-label="Dates">
+    <button id="previous">Previous</button>
+    <button id="month">Month</button>
+    <button id="next">Next</button>
+  </nav>
+  <p>Choose a day, then a time to add an appointment. Select an appointment to edit it.
+    Drag to move or resize. Changes last until reload.</p>
+  <div id="schedule"></div>
+</section>
+<section id="hours" hidden><p>Daily, 09:00–17:00 Tokyo time.</p></section>
+<dialog id="details" aria-labelledby="heading">
+  <h2 id="heading"></h2>
+  <form method="dialog" id="editor">
+    <label>Title <input id="title" required autofocus></label>
+    <button>Save</button>
+    <button id="delete" formnovalidate>Delete</button>
+    <button id="cancel" formnovalidate>Cancel</button>
+  </form>
+</dialog>
+<script src="client.js"></script>
+</html>

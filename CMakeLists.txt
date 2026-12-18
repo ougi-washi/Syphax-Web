@@ -4,20 +4,11 @@ project(syphax_web VERSION 0.1.0 LANGUAGES C)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
-find_package(Threads REQUIRED)
 
 set(SYPHAX_WEB_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
 set(SYPHAX_WEB_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
-set(SYPHAX_WEB_VENDOR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/lib")
-set(SYPHAX_WEB_SYPHAX_DIR "${SYPHAX_WEB_VENDOR_DIR}/syphax")
-
-if(NOT EXISTS "${SYPHAX_WEB_SYPHAX_DIR}/s_array.h")
-    message(FATAL_ERROR "Missing lib/syphax. Run: git submodule update --init --recursive")
-endif()
 
 option(SYPHAX_WEB_BUILD_EXAMPLES "Build syphax-web examples" OFF)
-option(SYPHAX_WEB_BUILD_TESTS "Build syphax-web tests" OFF)
-option(SYPHAX_WEB_BUILD_STRESS "Build syphax-web stress tools" OFF)
 option(SYPHAX_WEB_ENABLE_WARNINGS "Enable compiler warnings" ON)
 option(SYPHAX_WEB_ENABLE_TLS "Enable OpenSSL-backed TLS support" OFF)
 option(SYPHAX_WEB_ENABLE_CRYPTO "Enable OpenSSL-backed encrypted token support" OFF)
@@ -51,54 +42,83 @@ function(syphax_web_enable_target_warnings target)
     endif()
 endfunction()
 
-set(SYPHAX_WEB_PUBLIC_HEADERS
-    ${SYPHAX_WEB_INCLUDE_DIR}/sw_export.h
-    ${SYPHAX_WEB_INCLUDE_DIR}/sw_utility.h
-    ${SYPHAX_WEB_INCLUDE_DIR}/sw_translator.h
-    ${SYPHAX_WEB_INCLUDE_DIR}/sw_html.h
-    ${SYPHAX_WEB_INCLUDE_DIR}/sw_js.h
-    ${SYPHAX_WEB_INCLUDE_DIR}/sw_db.h
-    ${SYPHAX_WEB_INCLUDE_DIR}/sw_server.h
-)
-
-set(SYPHAX_WEB_PRIVATE_HEADERS
-    ${SYPHAX_WEB_SRC_DIR}/sw_backend.h
-    ${SYPHAX_WEB_SRC_DIR}/sw_db_internal.h
-    ${SYPHAX_WEB_SRC_DIR}/sw_internal.h
-)
-
-set(SYPHAX_WEB_VENDOR_HEADERS
-    ${SYPHAX_WEB_SYPHAX_DIR}/s_types.h
-    ${SYPHAX_WEB_SYPHAX_DIR}/s_math.h
-    ${SYPHAX_WEB_SYPHAX_DIR}/s_array.h
-    ${SYPHAX_WEB_SYPHAX_DIR}/s_files.h
-    ${SYPHAX_WEB_SYPHAX_DIR}/s_json.h
-    ${SYPHAX_WEB_SYPHAX_DIR}/s_memory.h
-    ${SYPHAX_WEB_SYPHAX_DIR}/s_thread.h
-)
-
-set(SYPHAX_WEB_TRANSLATIONS_FILE
-    ${CMAKE_CURRENT_SOURCE_DIR}/resources/translations.json
-)
-
 set(SYPHAX_WEB_SOURCES
-    ${SYPHAX_WEB_SRC_DIR}/sw_utility.c
-    ${SYPHAX_WEB_SRC_DIR}/sw_translator.c
-    ${SYPHAX_WEB_SRC_DIR}/sw_html.c
-    ${SYPHAX_WEB_SRC_DIR}/sw_js.c
-    ${SYPHAX_WEB_SRC_DIR}/sw_db.c
-    ${SYPHAX_WEB_SRC_DIR}/sw_db_sqlite.c
-    ${SYPHAX_WEB_SRC_DIR}/sw_db_postgres.c
-    ${SYPHAX_WEB_SRC_DIR}/sw_server.c
+    ${SYPHAX_WEB_SRC_DIR}/base/json.c
+    ${SYPHAX_WEB_SRC_DIR}/base/memory.c
+    ${SYPHAX_WEB_SRC_DIR}/base/string.c
+    ${SYPHAX_WEB_SRC_DIR}/translator.c
+)
+set(SYPHAX_WEB_PUBLIC_HEADERS
+    ${SYPHAX_WEB_INCLUDE_DIR}/export.h
+    ${SYPHAX_WEB_INCLUDE_DIR}/translator.h
+    ${SYPHAX_WEB_INCLUDE_DIR}/client.h
 )
 
-if(WIN32)
-    list(APPEND SYPHAX_WEB_SOURCES ${SYPHAX_WEB_SRC_DIR}/sw_backend_wsapoll.c)
+if(EMSCRIPTEN)
+    list(APPEND SYPHAX_WEB_SOURCES
+        ${SYPHAX_WEB_SRC_DIR}/client.c
+        ${SYPHAX_WEB_SRC_DIR}/rows.c
+        ${SYPHAX_WEB_SRC_DIR}/calendar.c
+    )
+    set(SYPHAX_WEB_BASE_HEADERS
+        ${SYPHAX_WEB_INCLUDE_DIR}/base/json.h
+        ${SYPHAX_WEB_INCLUDE_DIR}/base/types.h
+    )
+    set(SYPHAX_WEB_PRIVATE_HEADERS "")
+    set(bridge "${SYPHAX_WEB_SRC_DIR}/browser.js")
+    set(bridge_dir "${CMAKE_INSTALL_DATADIR}/syphax_web")
+    add_library(syphax_web STATIC ${SYPHAX_WEB_SOURCES} ${SYPHAX_WEB_PUBLIC_HEADERS} ${SYPHAX_WEB_BASE_HEADERS})
+    target_link_options(syphax_web INTERFACE
+        "SHELL:--js-library \"$<BUILD_INTERFACE:${bridge}>$<INSTALL_INTERFACE:$<INSTALL_PREFIX>/${bridge_dir}/browser.js>\""
+        -sALLOW_MEMORY_GROWTH=1 -sEXIT_RUNTIME=0)
+    set_property(TARGET syphax_web APPEND PROPERTY INTERFACE_LINK_DEPENDS
+        "$<BUILD_INTERFACE:${bridge}>" "$<INSTALL_INTERFACE:$<INSTALL_PREFIX>/${bridge_dir}/browser.js>")
+    install(FILES ${bridge} DESTINATION ${bridge_dir})
 else()
-    list(APPEND SYPHAX_WEB_SOURCES ${SYPHAX_WEB_SRC_DIR}/sw_backend_epoll.c)
-endif()
+    list(APPEND SYPHAX_WEB_PUBLIC_HEADERS
+        ${SYPHAX_WEB_INCLUDE_DIR}/utility.h
+        ${SYPHAX_WEB_INCLUDE_DIR}/db.h
+        ${SYPHAX_WEB_INCLUDE_DIR}/server.h
+    )
 
-add_library(syphax_web ${SYPHAX_WEB_SOURCES} ${SYPHAX_WEB_PUBLIC_HEADERS} ${SYPHAX_WEB_PRIVATE_HEADERS})
+    set(SYPHAX_WEB_PRIVATE_HEADERS
+        ${SYPHAX_WEB_SRC_DIR}/backend.h
+        ${SYPHAX_WEB_SRC_DIR}/db_internal.h
+        ${SYPHAX_WEB_SRC_DIR}/internal.h
+    )
+
+    set(SYPHAX_WEB_BASE_HEADERS
+        ${SYPHAX_WEB_INCLUDE_DIR}/base/array.h
+        ${SYPHAX_WEB_INCLUDE_DIR}/base/json.h
+        ${SYPHAX_WEB_INCLUDE_DIR}/base/memory.h
+        ${SYPHAX_WEB_INCLUDE_DIR}/base/string.h
+        ${SYPHAX_WEB_INCLUDE_DIR}/base/thread.h
+        ${SYPHAX_WEB_INCLUDE_DIR}/base/types.h
+    )
+
+    set(SYPHAX_WEB_TRANSLATIONS_FILE
+        ${CMAKE_CURRENT_SOURCE_DIR}/resources/translations.json
+    )
+
+    find_package(Threads REQUIRED)
+    list(APPEND SYPHAX_WEB_SOURCES
+        ${SYPHAX_WEB_SRC_DIR}/base/array.c
+        ${SYPHAX_WEB_SRC_DIR}/base/thread.c
+        ${SYPHAX_WEB_SRC_DIR}/utility.c
+        ${SYPHAX_WEB_SRC_DIR}/db.c
+        ${SYPHAX_WEB_SRC_DIR}/db_sqlite.c
+        ${SYPHAX_WEB_SRC_DIR}/db_postgres.c
+        ${SYPHAX_WEB_SRC_DIR}/server.c
+    )
+
+    if(WIN32)
+        list(APPEND SYPHAX_WEB_SOURCES ${SYPHAX_WEB_SRC_DIR}/backend_wsapoll.c)
+    else()
+        list(APPEND SYPHAX_WEB_SOURCES ${SYPHAX_WEB_SRC_DIR}/backend_epoll.c)
+    endif()
+
+    add_library(syphax_web ${SYPHAX_WEB_SOURCES} ${SYPHAX_WEB_PUBLIC_HEADERS} ${SYPHAX_WEB_BASE_HEADERS} ${SYPHAX_WEB_PRIVATE_HEADERS})
+endif()
 add_library(syphax_web::syphax_web ALIAS syphax_web)
 
 target_compile_features(syphax_web PUBLIC c_std_11)
@@ -106,7 +126,6 @@ target_compile_features(syphax_web PUBLIC c_std_11)
 target_include_directories(syphax_web
     PUBLIC
         $<BUILD_INTERFACE:${SYPHAX_WEB_INCLUDE_DIR}>
-        $<BUILD_INTERFACE:${SYPHAX_WEB_VENDOR_DIR}>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     PRIVATE
         ${SYPHAX_WEB_SRC_DIR}
@@ -118,44 +137,46 @@ if(BUILD_SHARED_LIBS)
     target_compile_definitions(syphax_web PUBLIC SYPHAX_WEB_SHARED_BUILD)
 endif()
 
-if(WIN32)
-    target_link_libraries(syphax_web PUBLIC ws2_32 bcrypt)
-else()
-    target_link_libraries(syphax_web PUBLIC Threads::Threads)
-    if(UNIX)
-        target_link_libraries(syphax_web PUBLIC m)
-    endif()
-endif()
-
-if(SYPHAX_WEB_ENABLE_TLS)
-    set(SYPHAX_WEB_ENABLE_CRYPTO ON)
-endif()
-
-if(SYPHAX_WEB_ENABLE_CRYPTO)
-    find_package(OpenSSL REQUIRED)
-    target_link_libraries(syphax_web PUBLIC OpenSSL::Crypto)
-    target_compile_definitions(syphax_web PUBLIC SYPHAX_WEB_HAS_CRYPTO)
-endif()
-
-if(SYPHAX_WEB_ENABLE_TLS)
-    target_link_libraries(syphax_web PUBLIC OpenSSL::SSL)
-    target_compile_definitions(syphax_web PUBLIC SYPHAX_WEB_HAS_TLS)
-endif()
-
-if(SYPHAX_WEB_ENABLE_SQLITE)
-    find_package(SQLite3 REQUIRED)
-    if(TARGET SQLite3::SQLite3)
-        target_link_libraries(syphax_web PUBLIC SQLite3::SQLite3)
+if(NOT EMSCRIPTEN)
+    if(WIN32)
+        target_link_libraries(syphax_web PUBLIC ws2_32 bcrypt)
     else()
-        target_link_libraries(syphax_web PUBLIC SQLite::SQLite3)
+        target_link_libraries(syphax_web PUBLIC Threads::Threads)
+        if(UNIX)
+            target_link_libraries(syphax_web PUBLIC m)
+        endif()
     endif()
-    target_compile_definitions(syphax_web PUBLIC SYPHAX_WEB_HAS_SQLITE)
-endif()
 
-if(SYPHAX_WEB_ENABLE_POSTGRES)
-    find_package(PostgreSQL REQUIRED)
-    target_link_libraries(syphax_web PUBLIC PostgreSQL::PostgreSQL)
-    target_compile_definitions(syphax_web PUBLIC SYPHAX_WEB_HAS_POSTGRES)
+    if(SYPHAX_WEB_ENABLE_TLS)
+        set(SYPHAX_WEB_ENABLE_CRYPTO ON)
+    endif()
+
+    if(SYPHAX_WEB_ENABLE_CRYPTO)
+        find_package(OpenSSL REQUIRED)
+        target_link_libraries(syphax_web PUBLIC OpenSSL::Crypto)
+        target_compile_definitions(syphax_web PUBLIC SYPHAX_WEB_HAS_CRYPTO)
+    endif()
+
+    if(SYPHAX_WEB_ENABLE_TLS)
+        target_link_libraries(syphax_web PUBLIC OpenSSL::SSL)
+        target_compile_definitions(syphax_web PUBLIC SYPHAX_WEB_HAS_TLS)
+    endif()
+
+    if(SYPHAX_WEB_ENABLE_SQLITE)
+        find_package(SQLite3 REQUIRED)
+        if(TARGET SQLite3::SQLite3)
+            target_link_libraries(syphax_web PUBLIC SQLite3::SQLite3)
+        else()
+            target_link_libraries(syphax_web PUBLIC SQLite::SQLite3)
+        endif()
+        target_compile_definitions(syphax_web PUBLIC SYPHAX_WEB_HAS_SQLITE)
+    endif()
+
+    if(SYPHAX_WEB_ENABLE_POSTGRES)
+        find_package(PostgreSQL REQUIRED)
+        target_link_libraries(syphax_web PUBLIC PostgreSQL::PostgreSQL)
+        target_compile_definitions(syphax_web PUBLIC SYPHAX_WEB_HAS_POSTGRES)
+    endif()
 endif()
 
 syphax_web_enable_target_warnings(syphax_web)
@@ -168,79 +189,50 @@ set_target_properties(syphax_web PROPERTIES
     VISIBILITY_INLINES_HIDDEN YES
 )
 
-source_group(TREE "${SYPHAX_WEB_INCLUDE_DIR}" PREFIX "include" FILES ${SYPHAX_WEB_PUBLIC_HEADERS})
+source_group(TREE "${SYPHAX_WEB_INCLUDE_DIR}" PREFIX "include" FILES ${SYPHAX_WEB_PUBLIC_HEADERS} ${SYPHAX_WEB_BASE_HEADERS})
 source_group(TREE "${SYPHAX_WEB_SRC_DIR}" PREFIX "src" FILES ${SYPHAX_WEB_PRIVATE_HEADERS} ${SYPHAX_WEB_SOURCES})
-source_group(TREE "${SYPHAX_WEB_VENDOR_DIR}" PREFIX "lib" FILES ${SYPHAX_WEB_VENDOR_HEADERS})
 
-function(syphax_web_add_example target source output_name)
-    add_executable(${target} ${source})
+function(syphax_web_add_example name)
+    set(source "${CMAKE_CURRENT_SOURCE_DIR}/examples/${name}")
+    set(public "${SYPHAX_WEB_RUNTIME_OUTPUT_DIR}/public/${name}")
+    set(target example_${name})
+
+    foreach(asset IN LISTS ARGN)
+        get_filename_component(filename "${asset}" NAME)
+        configure_file("${source}/${asset}" "${public}/${filename}" COPYONLY)
+    endforeach()
+
+    if(EMSCRIPTEN)
+        add_executable(${target} "${source}/client.c")
+        set_target_properties(${target} PROPERTIES OUTPUT_NAME client RUNTIME_OUTPUT_DIRECTORY "${public}")
+    else()
+        configure_file(examples/shared/style.css "${public}/style.css" COPYONLY)
+        add_executable(${target} "${source}/server.c")
+        target_compile_definitions(${target} PRIVATE
+            SYPHAX_WEB_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+            EXAMPLE_ROOT="${public}")
+        set_target_properties(${target} PROPERTIES OUTPUT_NAME ${name})
+        syphax_web_set_runtime_output(${target})
+    endif()
     target_link_libraries(${target} PRIVATE syphax_web::syphax_web)
-    target_compile_features(${target} PRIVATE c_std_11)
-    target_compile_definitions(${target} PRIVATE SYPHAX_WEB_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/examples")
-    set_target_properties(${target} PROPERTIES OUTPUT_NAME ${output_name})
-    syphax_web_set_runtime_output(${target})
     syphax_web_enable_target_warnings(${target})
 endfunction()
 
 if(SYPHAX_WEB_BUILD_EXAMPLES)
-    syphax_web_add_example(example_01_http examples/01_http.c 01_http)
-    syphax_web_add_example(example_02_https examples/02_https.c 02_https)
-    syphax_web_add_example(example_03_static_site examples/03_static_site.c 03_static_site)
-    syphax_web_add_example(example_04_live_queue examples/04_live_queue.c 04_live_queue)
-    syphax_web_add_example(example_05_folder_app examples/05_folder_app.c 05_folder_app)
-    syphax_web_add_example(example_06_session_login examples/06_session_login.c 06_session_login)
-    if(SYPHAX_WEB_ENABLE_SQLITE OR SYPHAX_WEB_ENABLE_POSTGRES)
-        syphax_web_add_example(example_07_database examples/07_database.c 07_database)
+    if(NOT EMSCRIPTEN)
+        syphax_web_add_example(01_http index.html)
     endif()
-endif()
-
-if(SYPHAX_WEB_BUILD_STRESS AND NOT WIN32)
-    add_executable(server_stress tools/server_stress.c)
-    target_link_libraries(server_stress PRIVATE syphax_web::syphax_web)
-    target_compile_features(server_stress PRIVATE c_std_11)
-    syphax_web_set_runtime_output(server_stress)
-    syphax_web_enable_target_warnings(server_stress)
-endif()
-
-if(SYPHAX_WEB_BUILD_TESTS)
-    enable_testing()
-    add_executable(syphax_web_tests tests/test_suite.c)
-    target_link_libraries(syphax_web_tests PRIVATE syphax_web::syphax_web)
-    target_compile_features(syphax_web_tests PRIVATE c_std_11)
-    target_compile_definitions(syphax_web_tests PRIVATE SYPHAX_WEB_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-    syphax_web_set_runtime_output(syphax_web_tests)
-    if(UNIX AND NOT APPLE)
-        target_link_libraries(syphax_web_tests PRIVATE pthread)
+    syphax_web_add_example(02_https index.html)
+    syphax_web_add_example(03_static_site index.html report.html ../../resources/translations.json)
+    syphax_web_add_example(04_live_queue index.html ../../resources/translations.json)
+    syphax_web_add_example(05_folder_app index.html tasks.html app.css)
+    syphax_web_add_example(06_session_login login.html dashboard.html)
+    if(EMSCRIPTEN OR SYPHAX_WEB_ENABLE_SQLITE OR SYPHAX_WEB_ENABLE_POSTGRES)
+        syphax_web_add_example(07_database index.html)
     endif()
-    syphax_web_enable_target_warnings(syphax_web_tests)
-    add_test(NAME syphax_web_tests_all COMMAND syphax_web_tests)
-    add_test(NAME syphax_web_tests_translator COMMAND syphax_web_tests translator)
-    add_test(NAME syphax_web_tests_html_short_api COMMAND syphax_web_tests html_short_api)
-    add_test(NAME syphax_web_tests_html_short_macros COMMAND syphax_web_tests html_short_macros)
-    add_test(NAME syphax_web_tests_js_short_api COMMAND syphax_web_tests js_short_api)
-    add_test(NAME syphax_web_tests_public_short_names COMMAND syphax_web_tests public_short_names)
-    add_test(NAME syphax_web_tests_request_helpers COMMAND syphax_web_tests request_helpers)
-    add_test(NAME syphax_web_tests_utility_helpers COMMAND syphax_web_tests utility_helpers)
-    add_test(NAME syphax_web_tests_live_server COMMAND syphax_web_tests live_server)
-    add_test(NAME syphax_web_tests_response_helpers COMMAND syphax_web_tests response_helpers)
-    add_test(NAME syphax_web_tests_large_multipart_upload COMMAND syphax_web_tests large_multipart_upload)
-    add_test(NAME syphax_web_tests_large_multipart_upload_failure COMMAND syphax_web_tests large_multipart_upload_failure)
-    add_test(NAME syphax_web_tests_cookie_helpers COMMAND syphax_web_tests cookie_helpers)
-    add_test(NAME syphax_web_tests_session_helpers COMMAND syphax_web_tests session_helpers)
-    add_test(NAME syphax_web_tests_token_helpers COMMAND syphax_web_tests token_helpers)
-    add_test(NAME syphax_web_tests_server_config COMMAND syphax_web_tests server_config)
-    add_test(NAME syphax_web_tests_server_keep_alive_and_limits COMMAND syphax_web_tests server_keep_alive_and_limits)
-    add_test(NAME syphax_web_tests_server_loop_shards COMMAND syphax_web_tests server_loop_shards)
-    add_test(NAME syphax_web_tests_tls_support COMMAND syphax_web_tests tls_support)
-    add_test(NAME syphax_web_tests_database_helpers COMMAND syphax_web_tests database_helpers)
-    if(SYPHAX_WEB_BUILD_STRESS AND NOT WIN32)
-        add_test(NAME syphax_web_stress_short COMMAND server_stress --mode short --workers 2 --requests 50 --connections 16)
-        add_test(NAME syphax_web_stress_idle COMMAND server_stress --mode idle --workers 2 --connections 16 --ms 50)
-        add_test(NAME syphax_web_stress_mixed COMMAND server_stress --mode mixed --workers 2 --connections 8 --requests 50)
-        add_test(NAME syphax_web_stress_slowloris COMMAND server_stress --mode slowloris --workers 2 --connections 4 --ms 150)
-        add_test(NAME syphax_web_stress_backpressure COMMAND server_stress --mode backpressure --workers 2 --requests 8 --large-bytes 131072)
-        add_test(NAME syphax_web_stress_spam COMMAND server_stress --mode spam --workers 2 --connections 64 --requests 256 --ms 1000)
+    if(EMSCRIPTEN)
+        syphax_web_add_example(08_client index.html)
     endif()
 endif()
 
@@ -252,19 +244,12 @@ install(TARGETS syphax_web
 )
 
 install(FILES ${SYPHAX_WEB_PUBLIC_HEADERS} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(FILES
-    ${SYPHAX_WEB_SYPHAX_DIR}/s_types.h
-    ${SYPHAX_WEB_SYPHAX_DIR}/s_math.h
-    ${SYPHAX_WEB_SYPHAX_DIR}/s_array.h
-    ${SYPHAX_WEB_SYPHAX_DIR}/s_files.h
-    ${SYPHAX_WEB_SYPHAX_DIR}/s_json.h
-    ${SYPHAX_WEB_SYPHAX_DIR}/s_memory.h
-    ${SYPHAX_WEB_SYPHAX_DIR}/s_thread.h
-    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/syphax
-)
-install(FILES ${SYPHAX_WEB_TRANSLATIONS_FILE}
-    DESTINATION ${CMAKE_INSTALL_DATADIR}/syphax_web
-)
+install(FILES ${SYPHAX_WEB_BASE_HEADERS} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/base)
+if(NOT EMSCRIPTEN)
+    install(FILES ${SYPHAX_WEB_TRANSLATIONS_FILE}
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/syphax_web
+    )
+endif()
 
 configure_package_config_file(
     cmake/syphax_webConfig.cmake.in

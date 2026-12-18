@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Checklist</title>
+    <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="/app.css">
+</head>
+<body class="page">
+    <main class="shell">
+        <h1>Checklist</h1>
+        <a href="/">Release workspace</a>
+        <form method="post" action="/tasks" class="app-form">
+            <input aria-label="Release task" name="task" required maxlength="120">
+            <button class="button">Add</button>
+        </form>
+        <form method="post" action="/tasks">
+            <ul class="task-list"></ul>
+        </form>
+    </main>
+    <template id="task">
+        <li>
+            <span></span>
+            <button name="remove">Remove</button>
+        </li>
+    </template>
+    <script src="/client.js"></script>
+</body>
+</html>

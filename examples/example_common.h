@@ -1,8 +1,8 @@
 #ifndef SW_EXAMPLE_COMMON_H
 #define SW_EXAMPLE_COMMON_H
 
-#include "sw_html.h"
-#include "sw_server.h"
+#include "translator.h"
+#include "server.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,14 +16,6 @@
 #define EXAMPLE_HTTP_URL "http://127.0.0.1:8000"
 #define EXAMPLE_HTTPS_URL "https://127.0.0.1:8000"
 
-static const sw_language example_languages[] = {
-    { "en", "EN", SW_LANGUAGE_DIRECTION_LTR },
-    { "ar", "AR", SW_LANGUAGE_DIRECTION_RTL },
-    { "fa", "FA", SW_LANGUAGE_DIRECTION_RTL },
-    { "zh", "ZH", SW_LANGUAGE_DIRECTION_LTR },
-    { "ja", "JP", SW_LANGUAGE_DIRECTION_LTR }
-};
-
 static inline void repo_path(c8* buffer, sz buffer_len, const c8* relative_path) {
     if (buffer == NULL || buffer_len == 0) {
         return;
@@ -31,111 +23,45 @@ static inline void repo_path(c8* buffer, sz buffer_len, const c8* relative_path)
     (void)snprintf(buffer, buffer_len, "%s/%s", SYPHAX_WEB_SOURCE_DIR, relative_path);
 }
 
-static inline void shared_root(c8* buffer, sz buffer_len) {
-    repo_path(buffer, buffer_len, "examples/shared");
+static inline const sw_language* request_language(const sw_translator* tr, const sw_http_message* request) {
+    c8 code[64] = {0};
+    if (sw_http_get_query(request, "lang", code, sizeof(code)) <= 0)
+        sw_http_get_form(request, "lang", code, sizeof(code));
+    const c8* lang = strcmp(code, "jp") == 0 ? "ja" : code;
+    sz count;
+    const sw_language* languages = sw_languages(tr, &count);
+    for (sz i = 0; i < count; ++i)
+        if (!strcmp(languages[i].code, lang)) return &languages[i];
+    return &languages[0];
 }
 
-static inline void advanced_root(c8* buffer, sz buffer_len) {
-    repo_path(buffer, buffer_len, "examples/advanced");
+typedef struct {
+    sw_json object;
+    sw_json values[4];
+    sw_json* fields[4];
+} json_record;
+
+static inline sw_json json_text(c8* key, const c8* text) {
+    return (sw_json){.name = key, .type = SW_JSON_STRING, .as.string = (c8*)text};
 }
 
-static inline void translations_path(c8* buffer, sz buffer_len) {
-    repo_path(buffer, buffer_len, "resources/translations.json");
+static inline sw_json json_list(c8* key, sw_json** items, sz count) {
+    return (sw_json){.name = key, .type = SW_JSON_ARRAY, .as.children = {.items = items, .count = count}};
 }
 
-static inline const c8* example_language_code(const c8* code) {
-    sz i;
-
-    if (code == NULL || code[0] == '\0') {
-        return "en";
+static inline sw_json* json_object(json_record* record) {
+    sz count = 0;
+    while (count < COUNT_OF(record->values) && record->values[count].name) {
+        record->fields[count] = &record->values[count];
+        ++count;
     }
-    if (strcmp(code, "jp") == 0) {
-        return "ja";
-    }
-    for (i = 0; i < COUNT_OF(example_languages); ++i) {
-        if (strcmp(code, example_languages[i].code) == 0) {
-            return example_languages[i].code;
-        }
-    }
-    return "en";
+    record->object = (sw_json){.type = SW_JSON_OBJECT, .as.children = {.items = record->fields, .count = count}};
+    return &record->object;
 }
 
-static inline sw_translator* example_translator(void) {
-    c8 path[1024];
-    sw_translator* translator;
-    sz i;
-
-    translations_path(path, sizeof(path));
-    translator = sw_translator_create(path,
-        .code = "en",
-        .label = "English",
-        .direction = SW_LANGUAGE_DIRECTION_LTR
-    );
-    if (translator == NULL) {
-        return NULL;
-    }
-
-    for (i = 1; i < COUNT_OF(example_languages); ++i) {
-        (void)sw_translator_add(translator,
-            .code = example_languages[i].code,
-            .label = example_languages[i].label,
-            .direction = example_languages[i].direction
-        );
-    }
-    return translator;
-}
-
-static inline void use_language(sw_translator* translator, const c8* code) {
-    if (translator == NULL) {
-        return;
-    }
-    if (!sw_translator_set_language(translator, example_language_code(code))) {
-        (void)sw_translator_set_language(translator, "en");
-    }
-}
-
-static inline void use_query_language(sw_translator* translator, const sw_http_message* request) {
-    c8 code[16];
-
-    (void)sw_http_get_query(request, "lang", code, sizeof(code));
-    use_language(translator, code);
-}
-
-static inline void use_form_language(sw_translator* translator, const sw_http_message* request) {
-    c8 code[16];
-
-    (void)sw_http_get_form(request, "lang", code, sizeof(code));
-    use_language(translator, code);
-}
-
-static inline const c8* current_language_code(const sw_translator* translator) {
-    const sw_language* language = sw_translator_get_language(translator);
-
-    return (language != NULL && language->code != NULL) ? language->code : "en";
-}
-
-static inline void language_url(c8* buffer, sz buffer_len, const c8* path, const c8* code) {
-    (void)snprintf(buffer, buffer_len, "%s?lang=%s",
-        (path != NULL && path[0] != '\0') ? path : "/",
-        (code != NULL && code[0] != '\0') ? code : "en");
-}
-
-static inline void render_language_links(sw_buffer* h, const c8* path, const c8* active_code) {
-    sz i;
-    const c8* active_language = example_language_code(active_code);
-
-    for (i = 0; i < COUNT_OF(example_languages); ++i) {
-        c8 href[128];
-        const b8 active = strcmp(active_language, example_languages[i].code) == 0;
-
-        language_url(href, sizeof(href), path, example_languages[i].code);
-        sw_a(h, sw_attrs(
-            sw_attr("href", href),
-            sw_attr("class", active ? "is-active" : "")
-        ), {
-            sw_text_no_translate(h, example_languages[i].label);
-        });
-    }
+static inline void reply_data(sw_connection* connection, json_record data) {
+    sw_http_set_header(connection, "Cache-Control", "no-store");
+    sw_http_reply_json(connection, 200, json_object(&data));
 }
 
 static inline b8 file_exists(const c8* path) {
@@ -152,19 +78,6 @@ static inline b8 file_exists(const c8* path) {
 
     fclose(file);
     return 1;
-}
-
-static inline void render_head(sw_buffer* h, const c8* title) {
-    sw_meta_charset(h, "utf-8");
-    sw_meta(h, sw_attrs(
-        sw_attr("name", "viewport"),
-        sw_attr("content", "width=device-width, initial-scale=1")
-    ));
-    sw_title(h, title);
-    sw_link(h, sw_attrs(
-        sw_attr("rel", "stylesheet"),
-        sw_attr("href", "/style.css")
-    ));
 }
 
 static inline sw_server_config server_config(void) {
@@ -222,20 +135,12 @@ static inline b8 has_tls_files(const sw_tls_config* tls) {
         && file_exists(tls->private_key_file);
 }
 
-static inline b8 serve_style(sw_connection* connection, const sw_http_message* request) {
-    c8 root[1024];
-
-    if (!sw_http_is(request, "GET", "/style.css")) {
-        return 0;
+static inline void serve_public(sw_connection* connection, const sw_http_message* request) {
+    if (strcmp(request->method, "GET") != 0) {
+        sw_http_replyf(connection, 405, "text/plain", "Method Not Allowed");
+        return;
     }
-
-    shared_root(root, sizeof(root));
-    (void)sw_http_serve_path(connection, root, "/style.css");
-    return 1;
-}
-
-static inline void reply_not_found(sw_connection* connection) {
-    (void)sw_http_replyf(connection, 404, "text/plain; charset=utf-8", "Not Found");
+    sw_http_serve_path(connection, EXAMPLE_ROOT, sw_http_path_is(request, "/") ? "/index.html" : request->uri);
 }
 
 static inline void copy_text(c8* out, sz out_len, const c8* text) {
