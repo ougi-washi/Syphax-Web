@@ -93,20 +93,20 @@ if "%tls%"=="1" set "crypto=1"
 
 if "%build_dir%"=="" (
   if "%tls%"=="1" (
-    set "build_dir=build-tls"
+    set "build_dir=build\tls"
   ) else (
     if "%sqlite%"=="1" (
       if "%postgres%"=="1" (
-        set "build_dir=build-db"
+        set "build_dir=build\db"
       ) else (
-        set "build_dir=build-sqlite"
+        set "build_dir=build\sqlite"
       )
     ) else (
       if "%postgres%"=="1" (
-        set "build_dir=build-postgres"
+        set "build_dir=build\postgres"
       ) else (
         if "%crypto%"=="1" (
-          set "build_dir=build-crypto"
+          set "build_dir=build\crypto"
         ) else (
           set "build_dir=build"
         )
@@ -178,15 +178,15 @@ exit /b 0
 echo Usage: build.bat [options] [cmake -D options]
 echo.
 echo Options:
-echo   -tls, --tls          Build with OpenSSL TLS support. Uses build-tls by default.
+echo   -tls, --tls          Build with OpenSSL TLS support. Uses build\tls by default.
 echo   -no-tls, --no-tls    Build without TLS. Uses build by default.
-echo   -crypto, --crypto    Build with OpenSSL encrypted token support. Uses build-crypto by default.
+echo   -crypto, --crypto    Build with OpenSSL encrypted token support. Uses build\crypto by default.
 echo   -no-crypto, --no-crypto
 echo                         Build without encrypted token support unless TLS is enabled.
-echo   -sqlite, --sqlite    Build with SQLite database support. Uses build-sqlite by default.
+echo   -sqlite, --sqlite    Build with SQLite database support. Uses build\sqlite by default.
 echo   -postgres, --postgres
-echo                         Build with PostgreSQL database support. Uses build-postgres by default.
-echo   -db, --db            Build with SQLite and PostgreSQL database support. Uses build-db by default.
+echo                         Build with PostgreSQL database support. Uses build\postgres by default.
+echo   -db, --db            Build with SQLite and PostgreSQL database support. Uses build\db by default.
 echo   -no-sqlite, --no-sqlite
 echo                         Build without SQLite database support.
 echo   -no-postgres, --no-postgres

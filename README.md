@@ -44,8 +44,8 @@ export SYPHAX_WEB_DB_URL=sqlite://app.db
 Emscripten · Examples 02–08 · `bin/public/<example>/`
 
 ```sh
-emcmake cmake -S . -B build-wasm -DSYPHAX_WEB_BUILD_EXAMPLES=ON
-cmake --build build-wasm
+emcmake cmake -S . -B build/wasm -DSYPHAX_WEB_BUILD_EXAMPLES=ON
+cmake --build build/wasm
 ```
 
 ### Calendar · Python 3 · Temporal API
@@ -119,7 +119,7 @@ int main(void) {
 ```sh
 ./build.sh
 cc -Iinclude server.c build/libsyphax_web.a -pthread -lm -o bin/server
-emcc -Iinclude client.c build-wasm/libsyphax_web.a --js-library src/browser.js -o public/client.js
+emcc -Iinclude client.c build/wasm/libsyphax_web.a --js-library src/browser.js -o public/client.js
 ./bin/server
 ```
 

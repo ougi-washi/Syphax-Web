@@ -37,25 +37,25 @@ jobs:
 
       - name: Configure shared
         run: >
-          cmake -S . -B build-shared -G Ninja
+          cmake -S . -B build/shared -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
           -DBUILD_SHARED_LIBS=ON
           -DSYPHAX_WEB_BUILD_EXAMPLES=ON
           -DSYPHAX_WEB_ENABLE_WARNINGS=ON
 
       - name: Build shared
-        run: cmake --build build-shared --parallel "$(nproc)"
+        run: cmake --build build/shared --parallel "$(nproc)"
 
       - name: Configure TLS
         run: >
-          cmake -S . -B build-tls -G Ninja
+          cmake -S . -B build/tls -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
           -DSYPHAX_WEB_BUILD_EXAMPLES=ON
           -DSYPHAX_WEB_ENABLE_WARNINGS=ON
           -DSYPHAX_WEB_ENABLE_TLS=ON
 
       - name: Build TLS
-        run: cmake --build build-tls --parallel "$(nproc)"
+        run: cmake --build build/tls --parallel "$(nproc)"
 
   windows:
     name: Windows

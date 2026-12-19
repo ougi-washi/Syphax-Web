@@ -6,15 +6,15 @@ usage() {
 Usage: ./build.sh [options] [cmake -D options]
 
 Options:
-  -tls, --tls          Build with OpenSSL TLS support. Uses build-tls by default.
+  -tls, --tls          Build with OpenSSL TLS support. Uses build/tls by default.
   -no-tls, --no-tls    Build without TLS. Uses build by default.
-  -crypto, --crypto    Build with OpenSSL encrypted token support. Uses build-crypto by default.
+  -crypto, --crypto    Build with OpenSSL encrypted token support. Uses build/crypto by default.
   -no-crypto, --no-crypto
                        Build without encrypted token support unless TLS is enabled.
-  -sqlite, --sqlite    Build with SQLite database support. Uses build-sqlite by default.
+  -sqlite, --sqlite    Build with SQLite database support. Uses build/sqlite by default.
   -postgres, --postgres
-                       Build with PostgreSQL database support. Uses build-postgres by default.
-  -db, --db            Build with SQLite and PostgreSQL database support. Uses build-db by default.
+                       Build with PostgreSQL database support. Uses build/postgres by default.
+  -db, --db            Build with SQLite and PostgreSQL database support. Uses build/db by default.
   -no-sqlite, --no-sqlite
                        Build without SQLite database support unless -db is used later.
   -no-postgres, --no-postgres
@@ -160,15 +160,15 @@ fi
 
 if [ -z "${build_dir}" ]; then
   if [ "${tls}" -eq 1 ]; then
-    build_dir="build-tls"
+    build_dir="build/tls"
   elif [ "${sqlite}" -eq 1 ] && [ "${postgres}" -eq 1 ]; then
-    build_dir="build-db"
+    build_dir="build/db"
   elif [ "${sqlite}" -eq 1 ]; then
-    build_dir="build-sqlite"
+    build_dir="build/sqlite"
   elif [ "${postgres}" -eq 1 ]; then
-    build_dir="build-postgres"
+    build_dir="build/postgres"
   elif [ "${crypto}" -eq 1 ]; then
-    build_dir="build-crypto"
+    build_dir="build/crypto"
   else
     build_dir="build"
   fi

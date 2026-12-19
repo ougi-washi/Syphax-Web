@@ -5,7 +5,6 @@
 #include "base/memory.h"
 #include "base/string.h"
 
-#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,13 +18,148 @@ static sw_json* sw_json_new(sw_json_type type) {
     return node;
 }
 
-static b8 sw_json_add(sw_json* parent, sw_json* child) {
+static c8* sw_json_dup(const c8* text) {
+    if (text == NULL) return NULL;
+    const sz len = strlen(text);
+    c8* out = malloc(len + 1);
+    if (out == NULL) return NULL;
+    memcpy(out, text, len + 1);
+    return out;
+}
+
+static b8 sw_json_append(sw_json* parent, sw_json* child) {
+    if (parent == NULL || child == NULL) return false;
+    if (parent->type != SW_JSON_ARRAY && parent->type != SW_JSON_OBJECT) return false;
     sw_json_children* children = &parent->as.children;
     if (children->count == SIZE_MAX) return false;
     sw_json** items = sw_reserve(children->items, &children->capacity, children->count + 1, sizeof(*items));
     if (items == NULL) return false;
     children->items = items;
     items[children->count++] = child;
+    return true;
+}
+
+sw_json* sw_json_null(void) {
+    return sw_json_new(SW_JSON_NULL);
+}
+
+sw_json* sw_json_bool(b8 value) {
+    sw_json* node = sw_json_new(SW_JSON_BOOL);
+    if (node != NULL) node->as.boolean = value;
+    return node;
+}
+
+sw_json* sw_json_number(f64 value) {
+    sw_json* node = sw_json_new(SW_JSON_NUMBER);
+    if (node != NULL) node->as.number = value;
+    return node;
+}
+
+sw_json* sw_json_string(const c8* value) {
+    sw_json* node = sw_json_new(SW_JSON_STRING);
+    if (node == NULL) return NULL;
+    node->as.string = sw_json_dup(value != NULL ? value : "");
+    if (node->as.string == NULL) {
+        free(node);
+        return NULL;
+    }
+    return node;
+}
+
+sw_json* sw_json_array(void) {
+    return sw_json_new(SW_JSON_ARRAY);
+}
+
+sw_json* sw_json_object(void) {
+    return sw_json_new(SW_JSON_OBJECT);
+}
+
+b8 sw_json_add(sw_json* parent, const c8* key, sw_json* child) {
+    if (parent == NULL || child == NULL || parent == child) return false;
+    if (parent->type != SW_JSON_ARRAY && parent->type != SW_JSON_OBJECT) return false;
+    if (parent->type == SW_JSON_OBJECT) {
+        c8* key_copy;
+        if (key == NULL) return false;
+        key_copy = sw_json_dup(key);
+        if (key_copy == NULL) return false;
+        if (!sw_json_append(parent, child)) {
+            free(key_copy);
+            return false;
+        }
+        free(child->name);
+        child->name = key_copy;
+        return true;
+    }
+    return sw_json_append(parent, child);
+}
+
+sw_json* sw_json_get(const sw_json* object, const c8* key) {
+    if (object == NULL || object->type != SW_JSON_OBJECT || key == NULL) return NULL;
+    for (sz i = 0; i < object->as.children.count; i++) {
+        sw_json* child = object->as.children.items[i];
+        if (child != NULL && child->name != NULL && strcmp(child->name, key) == 0) return child;
+    }
+    return NULL;
+}
+
+sw_json* sw_json_at(const sw_json* array, sz index) {
+    if (array == NULL || array->type != SW_JSON_ARRAY) return NULL;
+    if (index >= array->as.children.count) return NULL;
+    return array->as.children.items[index];
+}
+
+sz sw_json_count(const sw_json* node) {
+    if (node == NULL || (node->type != SW_JSON_ARRAY && node->type != SW_JSON_OBJECT)) return 0;
+    return node->as.children.count;
+}
+
+b8 sw_json_is_null(const sw_json* node) {
+    return node != NULL && node->type == SW_JSON_NULL;
+}
+
+b8 sw_json_is_bool(const sw_json* node) {
+    return node != NULL && node->type == SW_JSON_BOOL;
+}
+
+b8 sw_json_is_number(const sw_json* node) {
+    return node != NULL && node->type == SW_JSON_NUMBER;
+}
+
+b8 sw_json_is_string(const sw_json* node) {
+    return node != NULL && node->type == SW_JSON_STRING;
+}
+
+b8 sw_json_is_array(const sw_json* node) {
+    return node != NULL && node->type == SW_JSON_ARRAY;
+}
+
+b8 sw_json_is_object(const sw_json* node) {
+    return node != NULL && node->type == SW_JSON_OBJECT;
+}
+
+const c8* sw_json_as_str(const sw_json* node) {
+    if (!sw_json_is_string(node)) return NULL;
+    return node->as.string != NULL ? node->as.string : "";
+}
+
+b8 sw_json_as_bool(const sw_json* node, b8* out) {
+    if (!sw_json_is_bool(node) || out == NULL) return false;
+    *out = node->as.boolean;
+    return true;
+}
+
+b8 sw_json_as_num(const sw_json* node, f64* out) {
+    if (!sw_json_is_number(node) || out == NULL) return false;
+    *out = node->as.number;
+    return true;
+}
+
+b8 sw_json_as_i64(const sw_json* node, i64* out) {
+    f64 number;
+    if (!sw_json_as_num(node, &number) || out == NULL) return false;
+    if (!isfinite(number) || number < (f64)INT64_MIN || number >= 9223372036854775808.0) return false;
+    if (trunc(number) != number) return false;
+    *out = (i64)number;
     return true;
 }
 
@@ -336,8 +470,9 @@ static sw_json* sw_json_parse_array(sw_json_parser* p) {
     while (p->pos < p->len) {
         sw_json* val = sw_json_parse_value(p);
         if (val == NULL) { sw_json_free(arr); p->depth--; return NULL; }
-        if (!sw_json_add(arr, val)) { sw_json_set_error(p, SW_JSON_ERR_OOM); sw_json_free(val); sw_json_free(arr); p->depth--; return NULL; }
+        if (!sw_json_append(arr, val)) { sw_json_set_error(p, SW_JSON_ERR_OOM); sw_json_free(val); sw_json_free(arr); p->depth--; return NULL; }
         sw_json_skip_ws(p);
+        if (p->pos >= p->len) break;
         char c = sw_json_next(p);
         if (c == ']') { p->depth--; return arr; }
         if (c != ',') { sw_json_set_error(p, SW_JSON_ERR_UNEXPECTED_CHAR); break; }
@@ -365,13 +500,15 @@ static sw_json* sw_json_parse_object(sw_json_parser* p) {
         char* key = sw_json_parse_string(p);
         if (key == NULL) { sw_json_free(obj); p->depth--; return NULL; }
         sw_json_skip_ws(p);
+        if (p->pos >= p->len) { free(key); sw_json_set_error(p, SW_JSON_ERR_EOF); break; }
         if (sw_json_next(p) != ':') { free(key); sw_json_set_error(p, SW_JSON_ERR_UNEXPECTED_CHAR); break; }
         sw_json_skip_ws(p);
         sw_json* val = sw_json_parse_value(p);
         if (val == NULL) { free(key); sw_json_free(obj); p->depth--; return NULL; }
         val->name = key;
-        if (!sw_json_add(obj, val)) { sw_json_set_error(p, SW_JSON_ERR_OOM); sw_json_free(val); sw_json_free(obj); p->depth--; return NULL; }
+        if (!sw_json_append(obj, val)) { sw_json_set_error(p, SW_JSON_ERR_OOM); sw_json_free(val); sw_json_free(obj); p->depth--; return NULL; }
         sw_json_skip_ws(p);
+        if (p->pos >= p->len) break;
         char c = sw_json_next(p);
         if (c == '}') { p->depth--; return obj; }
         if (c != ',') { sw_json_set_error(p, SW_JSON_ERR_UNEXPECTED_CHAR); break; }
@@ -422,9 +559,8 @@ static sw_json* sw_json_parse_number(sw_json_parser* p) {
         while (sw_json_peek(p) >= '0' && sw_json_peek(p) <= '9') sw_json_next(p);
     }
 
-    errno = 0;
     num = strtod(p->text + start_pos, &end);
-    if (end != p->text + p->pos || errno == ERANGE || !isfinite(num)) {
+    if (end != p->text + p->pos || !isfinite(num)) {
         sw_json_set_error(p, SW_JSON_ERR_INVALID_NUMBER);
         return NULL;
     }
@@ -473,7 +609,11 @@ static sw_json* sw_json_parse_value(sw_json_parser* p) {
         sw_json_set_error(p, SW_JSON_ERR_UNEXPECTED_CHAR); return NULL;
     }
     if (c == 'f') {
-        if (sw_json_consume_literal(p, "false", 5)) return sw_json_node_or_oom(p, sw_json_new(SW_JSON_BOOL));
+        if (sw_json_consume_literal(p, "false", 5)) {
+            sw_json* node = sw_json_new(SW_JSON_BOOL);
+            if (node == NULL) sw_json_set_error(p, SW_JSON_ERR_OOM);
+            return node;
+        }
         sw_json_set_error(p, SW_JSON_ERR_UNEXPECTED_CHAR); return NULL;
     }
     if (c == 'n') {

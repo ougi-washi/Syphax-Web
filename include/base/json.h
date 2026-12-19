@@ -40,6 +40,30 @@ struct sw_json {
 };
 
 ////////////////
+//~ JSON Builders and Accessors
+
+SW_API sw_json* sw_json_null(void);
+SW_API sw_json* sw_json_bool(b8 value);
+SW_API sw_json* sw_json_number(f64 value);
+SW_API sw_json* sw_json_string(const c8* value);
+SW_API sw_json* sw_json_array(void);
+SW_API sw_json* sw_json_object(void);
+SW_API b8 sw_json_add(sw_json* parent, const c8* key, sw_json* child);
+SW_API sw_json* sw_json_get(const sw_json* object, const c8* key);
+SW_API sw_json* sw_json_at(const sw_json* array, sz index);
+SW_API sz sw_json_count(const sw_json* node);
+SW_API b8 sw_json_is_null(const sw_json* node);
+SW_API b8 sw_json_is_bool(const sw_json* node);
+SW_API b8 sw_json_is_number(const sw_json* node);
+SW_API b8 sw_json_is_string(const sw_json* node);
+SW_API b8 sw_json_is_array(const sw_json* node);
+SW_API b8 sw_json_is_object(const sw_json* node);
+SW_API const c8* sw_json_as_str(const sw_json* node);
+SW_API b8 sw_json_as_bool(const sw_json* node, b8* out);
+SW_API b8 sw_json_as_num(const sw_json* node, f64* out);
+SW_API b8 sw_json_as_i64(const sw_json* node, i64* out);
+
+////////////////
 //~ JSON Input and Output
 
 typedef enum {
