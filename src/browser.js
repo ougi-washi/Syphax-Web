@@ -392,6 +392,12 @@ const SyphaxBrowser = {
     }),
     sw_picker: id => Sw.check(() => {
         const node = Sw.node(id);
+        if (node.hasAttribute?.('data-picker')) {
+            const widget = Sw.widgets.get(node);
+            if (!widget || widget.kind !== 'picker') Sw.fail(Sw.MISSING);
+            widget.open();
+            return;
+        }
         if (!node.showPicker) Sw.fail(Sw.UNSUPPORTED);
         node.showPicker();
     }),
@@ -580,6 +586,356 @@ const SyphaxBrowser = {
             }
         }
     },
+    $SwPicker__deps: ['$Sw', '$SwLocale'],
+    $SwPicker: {
+        active: null,
+        pad(value) { return String(value).padStart(2, '0'); },
+        parseDate(value) {
+            const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || '');
+            if (!match) return null;
+            const year = +match[1], month = +match[2], day = +match[3];
+            if (month < 1 || month > 12 || day < 1) return null;
+            const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+            const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+            return day <= days[month - 1] ? { year, month, day } : null;
+        },
+        parseTime(value) {
+            const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value || '');
+            return match ? { hour: +match[1], minute: +match[2] } : null;
+        },
+        dateText(value) { return `${String(value.year).padStart(4, '0')}-${this.pad(value.month)}-${this.pad(value.day)}`; },
+        timeText(hour, minute) { return `${this.pad(hour)}:${this.pad(minute)}`; },
+        element(tag, className, text) {
+            const node = document.createElement(tag);
+            if (className) node.className = className;
+            if (text != null) node.textContent = text;
+            return node;
+        },
+        button(className, text, label) {
+            const node = this.element('button', className, text);
+            node.type = 'button';
+            if (label) node.setAttribute('aria-label', label);
+            return node;
+        },
+        label(node, text) {
+            return SwLocale.translate(SwLocale.catalog(node), SwLocale.language(node), text) || text;
+        },
+        locale(lang) {
+            try { return new Intl.Locale(lang || 'en'); }
+            catch { return new Intl.Locale('en'); }
+        },
+        mount(input) {
+            if (!(input instanceof HTMLInputElement) || !['date', 'time'].includes(input.dataset.picker)) Sw.fail(Sw.INVALID);
+            if (Sw.widgets.has(input)) return;
+            const kind = input.dataset.picker;
+            const controller = new AbortController();
+            const state = { kind, input, pop: null, doc: null, year: 0, month: 1, hour: 0, minute: 0 };
+            input.readOnly = true;
+            input.spellcheck = false;
+            input.setAttribute('autocomplete', 'off');
+            input.setAttribute('aria-haspopup', 'dialog');
+            input.setAttribute('aria-expanded', 'false');
+            if (!input.hasAttribute('placeholder')) input.setAttribute('placeholder', kind === 'date' ? 'YYYY-MM-DD' : 'HH:MM');
+            const label = text => SwPicker.label(input, text);
+            const commit = (value, close) => {
+                if (input.value !== value) {
+                    input.value = value;
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                    input.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+                if (close) closePicker();
+            };
+            const closePicker = () => {
+                if (!state.pop) return;
+                if (state.doc) { state.doc.abort(); state.doc = null; }
+                if (state.pop.matches(':popover-open')) state.pop.hidePopover();
+                state.pop.hidden = true;
+                input.setAttribute('aria-expanded', 'false');
+                if (SwPicker.active === widget) SwPicker.active = null;
+            };
+            const position = () => {
+                const pop = state.pop;
+                if (!pop || pop.hidden) return;
+                const rect = input.getBoundingClientRect();
+                const width = pop.offsetWidth, height = pop.offsetHeight, gap = 6, margin = 8;
+                const rtl = getComputedStyle(input).direction === 'rtl';
+                let left = rtl ? rect.right - width : rect.left;
+                left = Math.max(margin, Math.min(left, innerWidth - width - margin));
+                let top = rect.bottom + gap;
+                if (top + height > innerHeight - margin && rect.top - height - gap >= margin) top = rect.top - height - gap;
+                top = Math.max(margin, Math.min(top, innerHeight - height - margin));
+                pop.style.left = `${Math.round(left)}px`;
+                pop.style.top = `${Math.round(top)}px`;
+            };
+            const navKeys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
+            const moveDay = (day, key) => {
+                if (!day || !navKeys.includes(key)) return null;
+                const current = +day.dataset.index;
+                const rtl = getComputedStyle(state.pop).direction === 'rtl';
+                let next = current;
+                if (key === 'ArrowLeft') next += rtl ? 1 : -1;
+                else if (key === 'ArrowRight') next += rtl ? -1 : 1;
+                else if (key === 'ArrowUp') next -= 7;
+                else if (key === 'ArrowDown') next += 7;
+                else if (key === 'Home') next -= current % 7;
+                else next += 6 - current % 7;
+                next = Math.max(0, Math.min(41, next));
+                return state.pop.querySelector(`.sw-picker-day[data-index="${next}"]`);
+            };
+            const moveOption = (option, key) => {
+                if (!option || !navKeys.includes(key)) return null;
+                const column = option.parentElement;
+                if (key === 'ArrowLeft' || key === 'ArrowRight') {
+                    const columns = [...state.pop.querySelectorAll('.sw-picker-column')];
+                    const other = columns[columns.findIndex(node => node === column) === 0 ? 1 : 0];
+                    const options = [...other.querySelectorAll('.sw-picker-option')];
+                    return options[Math.min(+option.dataset.value, options.length - 1)] || null;
+                }
+                const options = [...column.querySelectorAll('.sw-picker-option')];
+                let index = options.indexOf(option);
+                if (key === 'Home') index = 0;
+                else if (key === 'End') index = options.length - 1;
+                else index = Math.max(0, Math.min(options.length - 1, index + (key === 'ArrowDown' ? 1 : -1)));
+                return options[index];
+            };
+            const focusOption = option => {
+                if (!option) return;
+                const column = option.parentElement;
+                for (const node of column.querySelectorAll('.sw-picker-option')) node.tabIndex = node === option ? 0 : -1;
+                option.focus();
+            };
+            const focusInitial = () => {
+                if (!state.pop || state.pop.hidden) return null;
+                if (state.kind === 'date')
+                    return state.pop.querySelector('.sw-picker-selected') || state.pop.querySelector('.sw-picker-today') || state.pop.querySelector('.sw-picker-day');
+                return state.pop.querySelector('.sw-picker-column .sw-picker-selected') || state.pop.querySelector('.sw-picker-option');
+            };
+            const build = () => {
+                const pop = SwPicker.element('div', `sw-picker sw-picker-${kind}`);
+                pop.setAttribute('popover', 'manual');
+                pop.setAttribute('role', 'dialog');
+                pop.setAttribute('aria-label', label(kind === 'date' ? 'Choose date' : 'Choose time'));
+                pop.hidden = true;
+                pop.addEventListener('keydown', e => {
+                    if (e.key === 'Escape') { e.preventDefault(); closePicker(); input.focus(); return; }
+                    const option = e.target.closest?.('.sw-picker-option');
+                    if (option) {
+                        if (!navKeys.includes(e.key)) return;
+                        const next = moveOption(option, e.key);
+                        if (next && next !== option) focusOption(next);
+                        e.preventDefault();
+                        return;
+                    }
+                    const day = e.target.closest?.('.sw-picker-day');
+                    if (!day || !navKeys.includes(e.key)) return;
+                    const next = moveDay(day, e.key);
+                    if (next) next.focus();
+                    e.preventDefault();
+                });
+                (input.closest('dialog') || document.body).append(pop);
+                return pop;
+            };
+            const renderDate = () => {
+                const pop = state.pop;
+                pop.replaceChildren();
+                const lang = SwLocale.language(input);
+                const locale = SwPicker.locale(lang);
+                const today = new Date();
+                const selected = SwPicker.parseDate(input.value);
+                const header = SwPicker.element('div', 'sw-picker-header');
+                const prev = SwPicker.button('sw-picker-nav', '‹', label('Previous month'));
+                const next = SwPicker.button('sw-picker-nav', '›', label('Next month'));
+                const title = SwPicker.element('div', 'sw-picker-title',
+                    new Intl.DateTimeFormat(lang, { month: 'long', year: 'numeric' }).format(new Date(state.year, state.month - 1, 1)));
+                prev.addEventListener('click', () => {
+                    if (--state.month < 1) { state.month = 12; state.year--; }
+                    renderDate();
+                });
+                next.addEventListener('click', () => {
+                    if (++state.month > 12) { state.month = 1; state.year++; }
+                    renderDate();
+                });
+                header.append(prev, title, next);
+                const weekInfo = locale.getWeekInfo?.() || locale.weekInfo;
+                const firstJs = (weekInfo?.firstDay || 1) % 7;
+                const weekdays = SwPicker.element('div', 'sw-picker-weekdays');
+                const weekdayFormat = new Intl.DateTimeFormat(lang, { weekday: 'short' });
+                for (let i = 0; i < 7; ++i) {
+                    const cell = SwPicker.element('span', 'sw-picker-weekday',
+                        weekdayFormat.format(new Date(2024, 0, 7 + ((firstJs + i) % 7))));
+                    cell.setAttribute('aria-hidden', 'true');
+                    weekdays.append(cell);
+                }
+                const grid = SwPicker.element('div', 'sw-picker-grid');
+                grid.setAttribute('role', 'grid');
+                const first = new Date(state.year, state.month - 1, 1);
+                const offset = (first.getDay() - firstJs + 7) % 7;
+                const fullFormat = new Intl.DateTimeFormat(lang, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+                const selectedText = selected ? SwPicker.dateText(selected) : '';
+                for (let i = 0; i < 42; ++i) {
+                    const date = new Date(state.year, state.month - 1, 1 - offset + i);
+                    const value = SwPicker.dateText({ year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() });
+                    const day = SwPicker.button('sw-picker-day', String(date.getDate()), fullFormat.format(date));
+                    day.dataset.index = String(i);
+                    day.dataset.date = value;
+                    if (date.getMonth() !== state.month - 1) day.classList.add('sw-picker-outside');
+                    if (value === selectedText) { day.classList.add('sw-picker-selected'); day.setAttribute('aria-pressed', 'true'); }
+                    if (date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth() && date.getDate() === today.getDate()) {
+                        day.classList.add('sw-picker-today');
+                        day.setAttribute('aria-current', 'date');
+                    }
+                    day.addEventListener('click', () => commit(value, true));
+                    grid.append(day);
+                }
+                const footer = SwPicker.element('div', 'sw-picker-footer');
+                const clear = SwPicker.button('sw-picker-action', label('Clear'));
+                const current = SwPicker.button('sw-picker-action', label('Today'));
+                clear.addEventListener('click', () => commit('', true));
+                current.addEventListener('click', () => {
+                    const now = new Date();
+                    commit(SwPicker.dateText({ year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() }), true);
+                });
+                footer.append(clear, current);
+                pop.append(header, weekdays, grid, footer);
+            };
+            const renderTime = () => {
+                const pop = state.pop;
+                pop.replaceChildren();
+                const selected = SwPicker.parseTime(input.value);
+                state.hour = selected ? selected.hour : 0;
+                state.minute = selected ? selected.minute : 0;
+                const header = SwPicker.element('div', 'sw-picker-header');
+                header.append(SwPicker.element('div', 'sw-picker-title', label('Time')));
+                const headings = SwPicker.element('div', 'sw-picker-time-head');
+                headings.append(SwPicker.element('span', '', label('Hour')), SwPicker.element('span', '', label('Minute')));
+                const columns = SwPicker.element('div', 'sw-picker-columns');
+                const updateColumn = (column, value) => {
+                    for (const node of column.querySelectorAll('.sw-picker-option')) {
+                        const active = +node.dataset.value === value;
+                        node.classList.toggle('sw-picker-selected', active);
+                        node.setAttribute('aria-selected', String(active));
+                        node.tabIndex = active ? 0 : -1;
+                    }
+                };
+                const column = (kind, count, value, pick) => {
+                    const root = SwPicker.element('div', `sw-picker-column sw-picker-${kind}`);
+                    root.setAttribute('role', 'listbox');
+                    root.setAttribute('aria-label', label(kind === 'hour' ? 'Hour' : 'Minute'));
+                    for (let i = 0; i < count; ++i) {
+                        const option = SwPicker.button('sw-picker-option', SwPicker.pad(i));
+                        option.setAttribute('role', 'option');
+                        option.dataset.value = String(i);
+                        option.tabIndex = i === value ? 0 : -1;
+                        option.setAttribute('aria-selected', String(i === value));
+                        if (i === value) option.classList.add('sw-picker-selected');
+                        option.addEventListener('click', () => pick(i, root));
+                        root.append(option);
+                    }
+                    return root;
+                };
+                const hours = column('hour', 24, state.hour, (value, root) => {
+                    state.hour = value;
+                    commit(SwPicker.timeText(state.hour, state.minute), false);
+                    updateColumn(root, value);
+                });
+                const minutes = column('minute', 60, state.minute, value => {
+                    state.minute = value;
+                    commit(SwPicker.timeText(state.hour, state.minute), true);
+                });
+                columns.append(hours, minutes);
+                pop.append(header, headings, columns);
+                requestAnimationFrame(() => {
+                    if (!state.pop || state.pop.hidden) return;
+                    for (const root of columns.children) {
+                        const option = root.querySelector('.sw-picker-selected');
+                        if (option) root.scrollTop = option.offsetTop - root.clientHeight / 2 + option.offsetHeight / 2;
+                    }
+                });
+            };
+            const render = () => (state.kind === 'date' ? renderDate() : renderTime());
+            const open = () => {
+                if (input.disabled) return;
+                if (SwPicker.active === widget && state.pop && !state.pop.hidden) { position(); return; }
+                if (SwPicker.active && SwPicker.active !== widget) SwPicker.active.close();
+                const host = input.closest('dialog') || document.body;
+                if (!state.pop) state.pop = build();
+                if (state.pop.parentNode !== host) host.append(state.pop);
+                if (!state.doc) {
+                    state.doc = new AbortController();
+                    const signal = state.doc.signal;
+                    document.addEventListener('pointerdown', e => {
+                        if (e.target === input || state.pop.contains(e.target)) return;
+                        closePicker();
+                    }, { signal, capture: true });
+                    document.addEventListener('keydown', e => {
+                        if (e.key === 'Escape' && !state.pop.hidden) { e.preventDefault(); closePicker(); input.focus(); }
+                        else if (e.key === 'Tab' && !state.pop.hidden) closePicker();
+                    }, { signal, capture: true });
+                    window.addEventListener('resize', position, { signal, passive: true });
+                    window.addEventListener('scroll', position, { signal, capture: true, passive: true });
+                }
+                if (state.kind === 'date') {
+                    const selected = SwPicker.parseDate(input.value);
+                    const base = selected ? new Date(selected.year, selected.month - 1, selected.day) : new Date();
+                    state.year = base.getFullYear();
+                    state.month = base.getMonth() + 1;
+                }
+                state.pop.hidden = false;
+                render();
+                if (state.pop.showPopover && !state.pop.matches(':popover-open')) {
+                    try { state.pop.showPopover(); } catch {}
+                }
+                position();
+                input.setAttribute('aria-expanded', 'true');
+                SwPicker.active = widget;
+            };
+            const widget = {
+                kind: 'picker',
+                open,
+                close: closePicker,
+                refresh() { if (state.pop && !state.pop.hidden) { render(); position(); } },
+                destroy() {
+                    closePicker();
+                    controller.abort();
+                    state.pop?.remove();
+                }
+            };
+            input.addEventListener('click', () => { if (!input.disabled) open(); }, { signal: controller.signal });
+            input.addEventListener('keydown', e => {
+                if (input.disabled) return;
+                if (e.key === 'ArrowDown' || (e.altKey && e.key === 'ArrowDown')) {
+                    e.preventDefault();
+                    const wasOpen = state.pop && !state.pop.hidden;
+                    open();
+                    const current = focusInitial();
+                    if (!current) return;
+                    if (!wasOpen) {
+                        if (state.kind === 'date') current.focus();
+                        else focusOption(current);
+                        return;
+                    }
+                    const next = state.kind === 'date' ? moveDay(current, e.key) : moveOption(current, e.key);
+                    if (state.kind === 'date') (next || current).focus();
+                    else focusOption(next || current);
+                    return;
+                }
+                if (state.pop && !state.pop.hidden && navKeys.includes(e.key)) {
+                    const current = focusInitial();
+                    if (!current) return;
+                    e.preventDefault();
+                    if (state.kind === 'date') {
+                        const next = moveDay(current, e.key);
+                        (next || current).focus();
+                    } else {
+                        focusOption(moveOption(current, e.key) || current);
+                    }
+                }
+            }, { signal: controller.signal });
+            const dialog = input.closest('dialog');
+            if (dialog) dialog.addEventListener('close', () => closePicker(), { signal: controller.signal });
+            Sw.widgets.set(input, widget);
+        }
+    },
     sw_set_language__deps: ['$SwLocale'],
     sw_set_language: (id, lang) => Sw.check(() => {
         const root = Sw.node(id, Node);
@@ -588,7 +944,7 @@ const SyphaxBrowser = {
     }),
     sw_read_language__deps: ['$SwLocale'],
     sw_read_language: id => Sw.run(() => Sw.string(SwLocale.language(Sw.node(id, Node)))),
-    $SwUI__deps: ['$Sw', '$SwIO', '$SwTabs', '$SwLocale', 'sw_client_translator_retain', 'sw_translator_destroy'],
+    $SwUI__deps: ['$Sw', '$SwIO', '$SwTabs', '$SwLocale', '$SwPicker', 'sw_client_translator_retain', 'sw_translator_destroy'],
     $SwUI: {
         scope(node) {
             for (; node; node = node.parentNode) {
@@ -704,6 +1060,7 @@ const SyphaxBrowser = {
         mount(root, selectors, delay, fn, ctx, translator, lang) {
             if (Sw.scopes.has(root)) return Sw.scopes.get(root).id;
             const [forms, tabs, menus, boxes, trees, tables] = selectors;
+            const pickers = 'input[data-picker]';
             for (const css of selectors) if (css) document.documentElement.matches(css);
             const controller = new AbortController();
             const jobs = new Map();
@@ -750,6 +1107,9 @@ const SyphaxBrowser = {
                     if (!list) return;
                     if (!box.hasAttribute('aria-expanded')) box.setAttribute('aria-expanded', 'false');
                     list.hidden = box.getAttribute('aria-expanded') !== 'true';
+                });
+                each(pickers, node => {
+                    if (!Sw.widgets.has(node)) SwPicker.mount(node);
                 });
                 each(tables, table => {
                     for (const th of table.tHead?.querySelectorAll('th[id]') || []) {
