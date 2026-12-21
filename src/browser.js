@@ -1256,13 +1256,91 @@ const SyphaxBrowser = {
         'sw_client_calendar_load', 'sw_client_calendar_input', 'sw_client_calendar_cancel',
         'sw_client_calendar_part', 'sw_client_calendar_working'],
     $SwCalendar: {
+        minuteHeight: 1,
+        minEventHeight: 18,
+        gripHeight: 10,
+        allDayRowHeight: 24,
+        allDayItemHeight: 20,
         get(id) {
             const widget = Sw.widgets.get(Sw.node(id));
             if (widget?.kind !== 'calendar') Sw.fail(Sw.MISSING);
             return widget;
         },
         time(w, ms) {
-            return Temporal.Instant.fromEpochMilliseconds(ms).toZonedDateTimeISO(w.timeZone);
+            return Temporal.Instant.fromEpochMilliseconds(Math.trunc(ms)).toZonedDateTimeISO(w.timeZone);
+        },
+        fields(w, ms) {
+            const value = this.time(w, ms);
+            return { year: value.year, month: value.month, day: value.day, hour: value.hour, minute: value.minute };
+        },
+        fromFields(w, f) {
+            const plain = Temporal.PlainDateTime.from({
+                year: f.year, month: f.month, day: f.day, hour: f.hour || 0, minute: f.minute || 0
+            });
+            return plain.toZonedDateTime(w.timeZone, { disambiguation: 'compatible' }).epochMilliseconds;
+        },
+        minuteOf(w, ms) {
+            const value = this.time(w, ms);
+            return value.hour * 60 + value.minute;
+        },
+        plainMinutes(w, ms) {
+            const f = this.fields(w, ms);
+            return Date.UTC(f.year, f.month - 1, f.day, f.hour, f.minute) / 60000;
+        },
+        wallDuration(w, start, end) {
+            return Math.round(this.plainMinutes(w, end) - this.plainMinutes(w, start));
+        },
+        addWallMinutes(w, start, minutes) {
+            const f = this.fields(w, start);
+            const d = new Date(Date.UTC(f.year, f.month - 1, f.day, f.hour, f.minute) + Math.round(minutes) * 60000);
+            return this.fromFields(w, {
+                year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(),
+                hour: d.getUTCHours(), minute: d.getUTCMinutes()
+            });
+        },
+        shiftDays(w, ms, days) {
+            const f = this.fields(w, ms);
+            const d = new Date(Date.UTC(f.year, f.month - 1, f.day + days, f.hour, f.minute));
+            return this.fromFields(w, {
+                year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(),
+                hour: d.getUTCHours(), minute: d.getUTCMinutes()
+            });
+        },
+        dayDelta(a, b) {
+            return Math.round((Date.UTC(b.year, b.month - 1, b.day) - Date.UTC(a.year, a.month - 1, a.day)) / 86400000);
+        },
+        fromDayMinute(w, day, minute) {
+            const value = Math.round(minute);
+            const days = Math.floor(value / 1440);
+            const remainder = value - days * 1440;
+            const d = new Date(Date.UTC(day.fields.year, day.fields.month - 1, day.fields.day + days));
+            return this.fromFields(w, {
+                year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(),
+                hour: Math.floor(remainder / 60), minute: remainder % 60
+            });
+        },
+        clockMinute(minute) {
+            const value = Math.max(0, Math.min(1440, Math.round(minute)));
+            return String(Math.floor(value / 60)).padStart(2, '0') + ':' + String(value % 60).padStart(2, '0');
+        },
+        segment(w, day, start, end) {
+            const from = Math.max(start, day.start);
+            const to = Math.min(end, day.end);
+            if (!(to > from)) return null;
+            return {
+                startMs: from,
+                endMs: to,
+                startMinute: from <= day.start ? 0 : this.minuteOf(w, from),
+                endMinute: to >= day.end ? 1440 : this.minuteOf(w, to)
+            };
+        },
+        viewOf(node) {
+            const grid = node.closest?.('.sw-calendar');
+            if (!grid) return 'week';
+            if (grid.classList.contains('sw-agenda')) return 'agenda';
+            if (grid.classList.contains('sw-month')) return 'month';
+            if (grid.classList.contains('sw-day')) return 'day';
+            return 'week';
         },
         part(w, container, kind, start, end, index, resource) {
             const rc = _sw_client_calendar_part(w.state, Sw.id(container), kind, start, end, index, resource);
@@ -1274,6 +1352,329 @@ const SyphaxBrowser = {
             button.type = 'button';
             button.className = name;
             return button;
+        },
+        snapMinute(w, minute) {
+            return Math.round(minute / w.snap) * w.snap;
+        },
+        hitDay(w, x, y, mode) {
+            const days = w.days || [];
+            for (const day of days) {
+                const target = w.view === 'day' || w.view === 'week'
+                    ? (mode === 'cell' ? day.root : day.body)
+                    : day.root;
+                if (!target) continue;
+                const rect = target.getBoundingClientRect();
+                if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return { day, rect };
+            }
+            return null;
+        },
+        hitMinute(w, hit, y) {
+            return w.axis.start + (y - hit.rect.top) / this.minuteHeight;
+        },
+        proposal(w, move, x, y) {
+            const item = move.item;
+            if (move.resize) {
+                if (w.view === 'month' || w.view === 'agenda' || item.allDay) return null;
+                const hit = this.hitDay(w, x, y, 'timed');
+                if (!hit) return null;
+                const minute = Math.max(0, Math.min(1440, this.snapMinute(w, this.hitMinute(w, hit, y))));
+                if (move.edge === 'start') {
+                    let start = this.fromDayMinute(w, hit.day, minute);
+                    if (start >= item.end) return null;
+                    if (this.wallDuration(w, start, item.end) < w.snap) start = this.addWallMinutes(w, item.end, -w.snap);
+                    if (start >= item.end) return null;
+                    return { start, end: item.end, resource: hit.day.resource };
+                }
+                let end = this.fromDayMinute(w, hit.day, minute);
+                if (end <= item.start) return null;
+                if (this.wallDuration(w, item.start, end) < w.snap) end = this.addWallMinutes(w, item.start, w.snap);
+                if (end <= item.start) return null;
+                return { start: item.start, end, resource: hit.day.resource };
+            }
+            if (w.view === 'month' || item.allDay) {
+                const hit = this.hitDay(w, x, y, 'cell');
+                if (!hit) return null;
+                const days = this.dayDelta(move.originFields, hit.day.fields);
+                return { start: this.shiftDays(w, item.start, days), end: this.shiftDays(w, item.end, days), resource: hit.day.resource };
+            }
+            const hit = this.hitDay(w, x, y, 'timed');
+            if (!hit) return null;
+            const duration = this.wallDuration(w, item.start, item.end);
+            if (duration <= 0) return null;
+            const minute = this.snapMinute(w, this.hitMinute(w, hit, y) - move.grabMinute);
+            const startMinute = Math.max(0, Math.min(1440 - w.snap, minute));
+            const start = this.fromDayMinute(w, hit.day, startMinute);
+            return { start, end: this.addWallMinutes(w, start, duration), resource: hit.day.resource };
+        },
+        layoutAllDay(w, days, grid) {
+            let maxRows = 0;
+            for (const day of days) {
+                const list = [];
+                if (day.allday) for (const node of [...day.allday.children]) {
+                    const item = w.links.get(node);
+                    if (!item || !item.allDay) continue;
+                    const seg = this.segment(w, day, item.start, item.end);
+                    if (!seg) { node.hidden = true; continue; }
+                    node.hidden = false;
+                    list.push({ node, item, seg });
+                }
+                list.sort((a, b) => a.seg.startMinute - b.seg.startMinute || a.seg.endMinute - b.seg.endMinute ||
+                    a.item.low - b.item.low || a.item.high - b.item.high);
+                const laneEnd = [];
+                for (const entry of list) {
+                    let lane = laneEnd.findIndex(end => end <= entry.seg.startMinute);
+                    if (lane < 0) { lane = laneEnd.length; laneEnd.push(0); }
+                    laneEnd[lane] = entry.seg.endMinute;
+                    entry.lane = lane;
+                }
+                maxRows = Math.max(maxRows, laneEnd.length);
+                for (const entry of list) {
+                    const { node, item, seg, lane } = entry;
+                    node.style.top = `${lane * this.allDayRowHeight + 2}px`;
+                    node.style.height = `${this.allDayItemHeight}px`;
+                    node.style.insetInlineStart = '2px';
+                    node.style.width = 'calc(100% - 4px)';
+                    node.classList.toggle('sw-continuation', item.start < day.start);
+                    node.classList.toggle('sw-continuation-end', item.end > day.end);
+                    item.geom = { day, seg, top: lane * this.allDayRowHeight + 2, height: this.allDayItemHeight };
+                }
+            }
+            const height = maxRows * this.allDayRowHeight;
+            grid.style.setProperty('--sw-all-day-height', `${height}px`);
+            grid.classList.toggle('sw-has-all-day', maxRows > 0);
+        },
+        buildAxis(w, grid, axis) {
+            const old = grid.querySelector('.sw-time-axis');
+            if (old) old.remove();
+            const root = document.createElement('div');
+            root.className = 'sw-time-axis';
+            root.setAttribute('aria-hidden', 'true');
+            const header = document.createElement('div');
+            header.className = 'sw-time-axis-header';
+            const allday = document.createElement('div');
+            allday.className = 'sw-time-axis-allday';
+            const body = document.createElement('div');
+            body.className = 'sw-time-axis-body';
+            const add = m => {
+                const label = document.createElement('span');
+                label.className = 'sw-time-label' + (m === axis.start ? ' sw-time-label-start' : '');
+                label.style.top = `${(m - axis.start) * this.minuteHeight}px`;
+                label.textContent = this.clockMinute(m);
+                body.append(label);
+            };
+            add(axis.start);
+            for (let m = Math.ceil(axis.start / 60) * 60; m < axis.end; m += 60) if (m !== axis.start) add(m);
+            root.append(header, allday, body);
+            grid.prepend(root);
+        },
+        buildSlots(w, day, axis) {
+            day.slots.replaceChildren();
+            day.slotList = [];
+            const step = day.step || w.snap || 30;
+            const weekday = this.time(w, day.start).dayOfWeek;
+            for (let at = Math.floor(axis.start / step) * step; at < axis.end; at += step) {
+                const viewStart = Math.max(at, axis.start);
+                const viewEnd = Math.min(at + step, axis.end);
+                if (viewEnd <= viewStart) continue;
+                const slot = this.button('sw-slot');
+                const ws = Math.max(0, Math.min(1440, at));
+                const we = Math.max(0, Math.min(1440, at + step));
+                slot.disabled = !_sw_client_calendar_working(w.state, day.resource, weekday, ws, we);
+                slot.tabIndex = -1;
+                slot.style.top = `${(viewStart - axis.start) * this.minuteHeight}px`;
+                slot.style.height = `${Math.max(1, (viewEnd - viewStart) * this.minuteHeight)}px`;
+                slot.setAttribute('aria-label', this.clockMinute(viewStart) + '–' + this.clockMinute(viewEnd));
+                const start = this.fromDayMinute(w, day, viewStart);
+                const end = this.fromDayMinute(w, day, viewEnd);
+                if (!day.custom || !this.part(w, slot, 2, start, end, -1, day.resource))
+                    slot.textContent = '';
+                day.slots.append(slot);
+                const info = {
+                    start, end, resource: day.resource, disabled: slot.disabled, m: viewStart,
+                    endMinute: viewEnd, day, index: day.slotList.length, node: slot
+                };
+                day.slotList.push(info);
+                w.slots.set(slot, info);
+            }
+        },
+        layoutTimed(w, day, axis) {
+            const list = [];
+            for (const node of [...day.events.children]) {
+                const item = w.links.get(node);
+                if (!item || item.allDay) continue;
+                if (!Number.isFinite(item.start) || !Number.isFinite(item.end) || item.end <= item.start) {
+                    node.hidden = true;
+                    continue;
+                }
+                const seg = this.segment(w, day, item.start, item.end);
+                if (!seg) { node.hidden = true; continue; }
+                node.hidden = false;
+                const top = (seg.startMinute - axis.start) * this.minuteHeight;
+                const height = Math.max((seg.endMinute - seg.startMinute) * this.minuteHeight, this.minEventHeight);
+                item.geom = { day, seg, top, height, start: item.start, end: item.end };
+                list.push({ node, item, seg, top, height, visualTop: top, visualBottom: top + height });
+            }
+            list.sort((a, b) => a.seg.startMinute - b.seg.startMinute || a.seg.endMinute - b.seg.endMinute ||
+                a.item.low - b.item.low || a.item.high - b.item.high);
+            const clusters = [];
+            let current = [];
+            let clusterEnd = -Infinity;
+            for (const entry of list) {
+                if (current.length && entry.visualTop >= clusterEnd) {
+                    clusters.push(current);
+                    current = [];
+                    clusterEnd = -Infinity;
+                }
+                current.push(entry);
+                clusterEnd = Math.max(clusterEnd, entry.visualBottom);
+            }
+            if (current.length) clusters.push(current);
+            for (const cluster of clusters) {
+                const laneEnd = [];
+                for (const entry of cluster) {
+                    let lane = laneEnd.findIndex(end => end <= entry.visualTop);
+                    if (lane < 0) { lane = laneEnd.length; laneEnd.push(0); }
+                    laneEnd[lane] = entry.visualBottom;
+                    entry.lane = lane;
+                }
+                const lanes = laneEnd.length;
+                for (const entry of cluster) {
+                    const { node, item, seg, top, height, lane } = entry;
+                    node.style.top = `${top}px`;
+                    node.style.height = `${height}px`;
+                    node.style.insetInlineStart = `calc(${lane * 100 / lanes}% + 2px)`;
+                    node.style.width = `calc(${100 / lanes}% - 4px)`;
+                    node.classList.toggle('sw-continuation', item.start < day.start);
+                    node.classList.toggle('sw-continuation-end', item.end > day.end);
+                    if (item.grips) {
+                        for (const [edge, grip] of Object.entries(item.grips)) {
+                            if (!grip) continue;
+                            grip.style.top = `${edge === 'start' ? top : Math.max(top, top + height - this.gripHeight)}px`;
+                            grip.style.insetInlineStart = node.style.insetInlineStart;
+                            grip.style.width = node.style.width;
+                            grip.style.height = `${this.gripHeight}px`;
+                        }
+                        const startText = this.clockMinute(this.minuteOf(w, item.start));
+                        const endText = this.clockMinute(this.minuteOf(w, item.end));
+                        const text = [item.title, startText + '–' + endText].filter(Boolean).join(' ');
+                        for (const [edge, grip] of Object.entries(item.grips)) {
+                            if (!grip) continue;
+                            const label = edge === 'start' ? w.resizeStartLabel : w.resizeEndLabel;
+                            grip.setAttribute('aria-label', text ? label + ' ' + text : label);
+                        }
+                    }
+                }
+            }
+        },
+        layoutMonth(w, days) {
+            for (const day of days) {
+                const items = [];
+                for (const node of [...day.root.children]) {
+                    if (!node.classList.contains('sw-item')) continue;
+                    const item = w.links.get(node);
+                    if (!item) continue;
+                    const seg = this.segment(w, day, item.start, item.end);
+                    if (!seg) { node.hidden = true; continue; }
+                    node.hidden = false;
+                    node.classList.toggle('sw-continuation', item.start < day.start);
+                    node.classList.toggle('sw-continuation-end', item.end > day.end);
+                    item.geom = { day, seg, start: item.start, end: item.end };
+                    items.push({ node, item, seg });
+                }
+                items.sort((a, b) => a.seg.startMinute - b.seg.startMinute || a.seg.endMinute - b.seg.endMinute ||
+                    a.item.low - b.item.low || a.item.high - b.item.high);
+                for (const { node } of items) day.root.append(node);
+            }
+        },
+        layoutAgenda(w, days) {
+            for (const day of days) {
+                const items = [];
+                for (const node of [...day.root.children]) {
+                    if (!node.classList.contains('sw-item')) continue;
+                    const item = w.links.get(node);
+                    if (!item) continue;
+                    const seg = this.segment(w, day, item.start, item.end);
+                    if (!seg) { node.hidden = true; continue; }
+                    node.hidden = false;
+                    node.classList.toggle('sw-continuation', item.start < day.start);
+                    node.classList.toggle('sw-continuation-end', item.end > day.end);
+                    item.geom = { day, seg, start: item.start, end: item.end };
+                    items.push({ node, item, seg });
+                }
+                items.sort((a, b) => a.item.start - b.item.start || a.item.end - b.item.end ||
+                    a.item.low - b.item.low || a.item.high - b.item.high);
+                for (const { node, item, seg } of items) {
+                    day.root.append(node);
+                    if (item.allDay) {
+                        const time = node.querySelector('time');
+                        if (time && !item.custom) time.remove();
+                    } else {
+                        const time = node.querySelector('time');
+                        if (time) {
+                            time.dateTime = new Date(seg.startMs).toISOString();
+                            time.textContent = this.clockMinute(seg.startMinute) + '–' + this.clockMinute(seg.endMinute);
+                        }
+                    }
+                }
+            }
+        },
+        layoutTimeGrid(w, grid, days) {
+            let start = 1440, end = 0;
+            for (const day of days) {
+                start = Math.min(start, day.from);
+                end = Math.max(end, day.until);
+            }
+            for (const day of days) {
+                for (const node of day.events.children) {
+                    const item = w.links.get(node);
+                    if (!item || item.allDay) continue;
+                    if (!Number.isFinite(item.start) || !Number.isFinite(item.end) || item.end <= item.start) continue;
+                    const seg = this.segment(w, day, item.start, item.end);
+                    if (!seg) continue;
+                    start = Math.min(start, seg.startMinute);
+                    end = Math.max(end, seg.endMinute);
+                }
+            }
+            start = Math.max(0, Math.min(1440, start));
+            end = Math.max(0, Math.min(1440, end));
+            if (end <= start) end = Math.min(1440, start + 60);
+            const axis = { start, end, minutes: end - start };
+            w.axis = axis;
+            grid.style.setProperty('--sw-axis-minutes', String(axis.minutes));
+            grid.style.setProperty('--sw-minute-height', `${this.minuteHeight}px`);
+            this.layoutAllDay(w, days, grid);
+            this.buildAxis(w, grid, axis);
+            for (const day of days) {
+                day.body.style.height = `${axis.minutes * this.minuteHeight}px`;
+                this.buildSlots(w, day, axis);
+                this.layoutTimed(w, day, axis);
+            }
+            let roving = null;
+            for (const day of days) for (const slot of day.slotList) {
+                slot.node.tabIndex = -1;
+                if (!roving && !slot.disabled) roving = slot.node;
+            }
+            if (roving) roving.tabIndex = 0;
+            w.roving = roving;
+        },
+        layout(w, grid) {
+            const view = grid.classList.contains('sw-agenda') ? 'agenda' :
+                grid.classList.contains('sw-month') ? 'month' :
+                grid.classList.contains('sw-day') ? 'day' : 'week';
+            w.view = view;
+            const entries = [];
+            for (const root of grid.querySelectorAll('.sw-date, .sw-resource')) {
+                const day = w.slots.get(root);
+                if (day?.day) {
+                    day.root = root;
+                    entries.push(day);
+                }
+            }
+            w.days = entries;
+            for (let i = 0; i < entries.length; ++i) entries[i].index = i;
+            if (view === 'day' || view === 'week') this.layoutTimeGrid(w, grid, entries);
+            else if (view === 'month') this.layoutMonth(w, entries);
+            else this.layoutAgenda(w, entries);
         },
         mount(id, state, zone, locale, source, selector, movable, snap) {
             if (!globalThis.Temporal?.Instant) Sw.fail(Sw.UNSUPPORTED);
@@ -1287,17 +1688,19 @@ const SyphaxBrowser = {
             const controller = new AbortController();
             const w = {
                 kind: 'calendar', state, root, timeZone, url, css, movable, snap,
-                slots: new WeakMap(), links: new WeakMap(), changes: new Set(),
+                slots: new WeakMap(), links: new WeakMap(), grips: new WeakMap(), changes: new Set(),
+                days: [], axis: { start: 0, end: 1440 }, view: '', roving: null,
                 localize() {
                     const lang = override || SwLocale.language(root);
                     const catalog = SwLocale.catalog(root);
                     if (w.language === lang && w.catalog === catalog) return;
                     const redraw = !!w.language;
-                    w.day = new Intl.DateTimeFormat(lang, {timeZone, dateStyle: 'medium'});
-                    w.clock = new Intl.DateTimeFormat(lang, {timeZone, hour: '2-digit', minute: '2-digit'});
+                    w.day = new Intl.DateTimeFormat(lang, { timeZone, dateStyle: 'medium' });
+                    w.clock = new Intl.DateTimeFormat(lang, { timeZone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
                     w.language = lang;
                     w.catalog = catalog;
-                    w.resizeLabel = SwLocale.translate(catalog, lang, 'Resize');
+                    w.resizeStartLabel = SwLocale.translate(catalog, lang, 'Resize start');
+                    w.resizeEndLabel = SwLocale.translate(catalog, lang, 'Resize end');
                     if (redraw) _sw_client_calendar_refresh(state);
                 },
                 refresh() {
@@ -1306,6 +1709,7 @@ const SyphaxBrowser = {
                 },
                 destroy() {
                     controller.abort();
+                    if (w.frame) cancelAnimationFrame(w.frame);
                     Sw.cancel(w.request);
                     for (const handle of w.changes) Sw.cancel(handle);
                     _sw_client_calendar_destroy(state);
@@ -1313,146 +1717,239 @@ const SyphaxBrowser = {
             };
             w.localize();
             Sw.widgets.set(root, w);
-            const on = (type, fn) => root.addEventListener(type, fn, {signal: controller.signal});
+            const on = (type, fn) => root.addEventListener(type, fn, { signal: controller.signal });
             const onWindow = (type, fn) =>
-                window.addEventListener(type, fn, {signal: controller.signal});
-            const slotAt = node => w.slots.get(node?.closest('.sw-slot-row, .sw-resource, .sw-date'));
+                window.addEventListener(type, fn, { signal: controller.signal });
             const itemAt = node => {
-                const grip = node.closest('.sw-resize');
-                return w.links.get(grip ? grip.previousElementSibling : node.closest('.sw-item'));
+                const grip = node.closest?.('.sw-resize');
+                if (grip) return w.grips.get(grip);
+                return w.links.get(node.closest?.('.sw-item'));
             };
             const input = (item, resource, resize, start, end, activate, whole) => {
-                if (Sw.widgets.get(root) !== w || (item && !root.contains(item.node))) return false;
+                if (Sw.widgets.get(root) !== w || (item && (!item.node.isConnected || !root.contains(item.node)))) return false;
                 return _sw_client_calendar_input(state, item ? Sw.id(item.node) : 0, item?.low || 0, item?.high || 0,
                     resource, resize, start, end, activate, whole);
             };
             let drag = null;
             let suppress = false;
-            const clearDrag = move => {
-                if (!move || move.resize) return;
+            const clearVisual = (move, restoreGeometry) => {
+                if (!move) return;
+                if (move.frame) { cancelAnimationFrame(move.frame); move.frame = 0; }
+                if (!move.active) return;
                 const node = move.item.node;
-                node.style.removeProperty('position');
-                node.style.removeProperty('z-index');
-                node.style.removeProperty('pointer-events');
-                node.style.removeProperty('transform');
-                node.style.removeProperty('will-change');
-                node.style.removeProperty('transition');
-                node.classList.remove('sw-dragging');
-                if (move.grip) move.grip.style.removeProperty('visibility');
+                if (node) {
+                    node.style.removeProperty('transform');
+                    node.style.removeProperty('z-index');
+                    node.style.removeProperty('pointer-events');
+                    node.style.removeProperty('transition');
+                    node.style.removeProperty('will-change');
+                    node.classList.remove('sw-dragging');
+                    if (restoreGeometry && move.geometry) {
+                        for (const [prop, value] of Object.entries(move.geometry)) {
+                            if (value) node.style.setProperty(prop, value);
+                            else node.style.removeProperty(prop);
+                        }
+                    }
+                }
+                if (move.grips) for (const grip of move.grips) grip.style.removeProperty('visibility');
+                root.classList.remove('sw-drag-active');
+            };
+            const cancelDrag = restore => {
+                if (!drag) return;
+                const move = drag;
+                drag = null;
+                try { root.releasePointerCapture?.(move.pointerId); } catch {}
+                clearVisual(move, restore !== false);
+            };
+            const edgeScroll = move => {
+                const shell = root.closest('.calendar-shell') || root.parentElement;
+                if (!shell) return;
+                const rect = shell.getBoundingClientRect();
+                const edge = 36;
+                let dy = 0, dx = 0;
+                if (move.lastY < rect.top + edge) dy = move.lastY - (rect.top + edge);
+                else if (move.lastY > rect.bottom - edge) dy = move.lastY - (rect.bottom - edge);
+                if (move.lastX < rect.left + edge) dx = move.lastX - (rect.left + edge);
+                else if (move.lastX > rect.right - edge) dx = move.lastX - (rect.right - edge);
+                if (!dx && !dy) return;
+                shell.scrollTop = Math.max(0, shell.scrollTop + Math.sign(dy) * Math.min(18, Math.abs(dy)));
+                shell.scrollLeft = Math.max(0, shell.scrollLeft + Math.sign(dx) * Math.min(18, Math.abs(dx)));
+                if (!move.frame) move.frame = requestAnimationFrame(() => {
+                    move.frame = 0;
+                    if (drag === move) edgeScroll(move);
+                });
             };
             on('click', e => {
                 if (suppress) { e.preventDefault(); return; }
                 if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
+                if (e.target.closest('.sw-resize')) return;
                 const item = itemAt(e.target);
                 if (item) {
-                    if (e.target.closest('.sw-resize')) return;
                     if (input(item, item.resource, false, item.start, item.end, true, false)) e.preventDefault();
-                } else if (e.target.closest('.sw-slot, .sw-date-label')) {
-                    const slot = slotAt(e.target);
-                    if (slot && !slot.disabled) input(null, slot.resource, false, slot.start, slot.end, true, slot.day);
+                    return;
+                }
+                if (e.target.closest('.sw-slot')) {
+                    const slot = w.slots.get(e.target.closest('.sw-slot'));
+                    if (slot && !slot.disabled) input(null, slot.resource, false, slot.start, slot.end, true, false);
+                    return;
+                }
+                if (e.target.closest('.sw-date-label')) {
+                    const section = e.target.closest('.sw-date, .sw-resource');
+                    const day = section ? w.slots.get(section) : null;
+                    if (day?.day) input(null, day.resource, false, day.start, day.end, true, true);
+                    return;
+                }
+                if (w.view === 'month' && e.target.closest('.sw-date')) {
+                    const day = w.slots.get(e.target.closest('.sw-date'));
+                    if (day?.day) input(null, day.resource, false, day.start, day.end, true, true);
                 }
             });
             on('keydown', e => {
-                if (e.key === 'Escape') { clearDrag(drag); drag = null; return; }
-                const grip = e.target.closest('.sw-resize');
+                if (e.key === 'Escape') { if (drag) { cancelDrag(true); e.preventDefault(); } return; }
+                const grip = e.target.closest?.('.sw-resize');
                 const item = itemAt(e.target);
                 const direction = ['ArrowUp', 'ArrowLeft'].includes(e.key) ? -1 :
                                   ['ArrowDown', 'ArrowRight'].includes(e.key) ? 1 : 0;
                 if (item && direction && (grip || e.altKey)) {
+                    if (w.view === 'agenda') return;
                     const resize = !!grip || e.shiftKey;
-                    const shift = time => item.allDay ? this.time(w, time).add({days: direction}).epochMilliseconds :
-                        time + direction * w.snap * 60000;
-                    if (input(item, item.resource, resize, resize ? item.start : shift(item.start), shift(item.end), false, false))
-                        e.preventDefault();
+                    if (resize && (w.view === 'month' || item.allDay)) return;
+                    if (!resize && !w.movable) return;
+                    let start = item.start, end = item.end;
+                    if (resize) {
+                        const edge = grip && grip.classList.contains('sw-resize-start') ? 'start' : 'end';
+                        if (edge === 'start') start = this.addWallMinutes(w, start, direction * w.snap);
+                        else end = this.addWallMinutes(w, end, direction * w.snap);
+                        if (start >= end || this.wallDuration(w, start, end) < w.snap) return;
+                    } else if (w.view === 'month' || item.allDay) {
+                        const days = direction;
+                        start = this.shiftDays(w, start, days);
+                        end = this.shiftDays(w, end, days);
+                    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                        start = this.addWallMinutes(w, start, direction * w.snap);
+                        end = this.addWallMinutes(w, end, direction * w.snap);
+                    } else {
+                        const days = e.key === 'ArrowLeft' ? -1 : 1;
+                        start = this.shiftDays(w, start, days);
+                        end = this.shiftDays(w, end, days);
+                    }
+                    if (input(item, item.resource, resize, start, end, false, false)) e.preventDefault();
                 } else if (e.target.matches('.sw-slot') && (direction || e.key === 'Home' || e.key === 'End')) {
-                    const section = e.target.closest('.sw-resource, .sw-date');
-                    const slots = [...section.querySelectorAll('.sw-slot:enabled')];
-                    const index = e.key === 'Home' ? 0 : e.key === 'End' ? slots.length - 1 : slots.indexOf(e.target) + direction;
-                    if (slots[index]) {
-                        e.target.tabIndex = -1;
-                        slots[index].tabIndex = 0;
-                        slots[index].focus();
+                    const info = w.slots.get(e.target);
+                    if (!info) return;
+                    const list = info.day.slotList || [];
+                    const dayIndex = w.days.indexOf(info.day);
+                    let target = null;
+                    if (e.key === 'Home') target = list.find(s => !s.disabled);
+                    else if (e.key === 'End') {
+                        for (let i = list.length - 1; i >= 0; --i) if (!list[i].disabled) { target = list[i]; break; }
+                    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                        for (let i = info.index + direction; list[i]; i += direction) {
+                            if (!list[i].disabled) { target = list[i]; break; }
+                        }
+                    } else {
+                        const rtl = getComputedStyle(root).direction === 'rtl';
+                        const step = (e.key === 'ArrowRight' ? 1 : -1) * (rtl ? -1 : 1);
+                        for (let di = dayIndex + step; w.days[di]; di += step) {
+                            const other = w.days[di].slotList || [];
+                            target = other.find(s => s.m === info.m && !s.disabled) || other.find(s => !s.disabled);
+                            if (target) break;
+                        }
+                    }
+                    if (target) {
+                        if (w.roving) w.roving.tabIndex = -1;
+                        target.node.tabIndex = 0;
+                        w.roving = target.node;
+                        target.node.focus();
                     }
                     e.preventDefault();
                 }
             });
             on('dragstart', e => { if (drag) e.preventDefault(); });
             on('pointerdown', e => {
-                clearDrag(drag);
-                drag = null;
+                if (drag) cancelDrag(true);
                 suppress = false;
                 const item = itemAt(e.target);
-                const resize = !!e.target.closest('.sw-resize');
-                if (!item || item.readOnly || item.change || e.button !== 0 || !e.isPrimary || !(resize || w.movable)) return;
-                drag = {item, resize, x: e.clientX, y: e.clientY, id: e.pointerId};
+                const gripTarget = e.target.closest?.('.sw-resize');
+                const resize = !!gripTarget;
+                if (!item || item.readOnly || item.change || e.button !== 0 || !e.isPrimary) return;
+                if (w.view === 'agenda') return;
+                if (resize && (w.view === 'month' || item.allDay || !item.gripList?.length)) return;
+                if (!resize && !w.movable) return;
+                const mode = w.view === 'month' ? 'cell' : (resize || !item.allDay) ? 'timed' : 'cell';
+                const origin = this.hitDay(w, e.clientX, e.clientY, mode);
+                if (!origin) return;
+                let grabMinute = 0;
+                if (!item.allDay && w.view !== 'month' && !resize) {
+                    const seg = this.segment(w, origin.day, item.start, item.end);
+                    if (seg) grabMinute = this.hitMinute(w, origin, e.clientY) - seg.startMinute;
+                }
+                drag = {
+                    item, resize, edge: gripTarget?.classList.contains('sw-resize-start') ? 'start' :
+                        gripTarget ? 'end' : null,
+                    x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY,
+                    pointerId: e.pointerId, pointerType: e.pointerType,
+                    originDay: origin.day, originFields: origin.day.fields, grabMinute,
+                    active: false, geometry: null, grips: item.gripList || [], frame: 0
+                };
             });
             onWindow('pointermove', e => {
-                if (!drag || e.pointerId !== drag.id) return;
-                if (e.pointerType !== 'touch' && e.buttons === 0) {
-                    clearDrag(drag);
-                    drag = null;
-                    return;
-                }
-                if (!root.contains(drag.item.node)) {
-                    clearDrag(drag);
-                    drag = null;
-                    return;
-                }
+                if (!drag || e.pointerId !== drag.pointerId) return;
+                if (e.pointerType !== 'touch' && e.buttons === 0) { cancelDrag(true); return; }
+                if (!drag.item.node.isConnected) { cancelDrag(true); return; }
                 if (!drag.active) {
                     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
                     drag.active = true;
-                    root.setPointerCapture(e.pointerId);
-                    if (drag.resize) return;
+                    try { root.setPointerCapture(e.pointerId); } catch {}
                     const node = drag.item.node;
-                    drag.grip = node.nextElementSibling?.matches('.sw-resize') ? node.nextElementSibling : null;
-                    node.style.position = 'relative';
                     node.style.zIndex = '10';
-                    node.style.pointerEvents = 'none';
                     node.style.transition = 'none';
-                    node.style.willChange = 'transform';
+                    if (drag.resize) {
+                        drag.geometry = { top: node.style.top, height: node.style.height };
+                    } else {
+                        node.style.pointerEvents = 'none';
+                        node.style.willChange = 'transform';
+                    }
                     node.classList.add('sw-dragging');
-                    if (drag.grip) drag.grip.style.visibility = 'hidden';
+                    for (const grip of drag.grips) grip.style.visibility = 'hidden';
+                    root.classList.add('sw-drag-active');
                 }
-                if (!drag.resize) {
+                drag.lastX = e.clientX;
+                drag.lastY = e.clientY;
+                if (drag.resize) {
+                    const proposal = this.proposal(w, drag, e.clientX, e.clientY);
+                    if (proposal) {
+                        const seg = this.segment(w, drag.originDay, proposal.start, proposal.end);
+                        if (seg) {
+                            const top = (seg.startMinute - w.axis.start) * this.minuteHeight;
+                            const height = Math.max((seg.endMinute - seg.startMinute) * this.minuteHeight, this.minEventHeight);
+                            drag.item.node.style.top = `${top}px`;
+                            drag.item.node.style.height = `${height}px`;
+                        }
+                    }
+                } else {
                     drag.item.node.style.transform =
                         `translate3d(${e.clientX - drag.x}px, ${e.clientY - drag.y}px, 0)`;
                 }
+                edgeScroll(drag);
             });
-            onWindow('pointercancel', () => { clearDrag(drag); drag = null; });
-            onWindow('blur', () => { clearDrag(drag); drag = null; });
-            on('lostpointercapture', () => { clearDrag(drag); drag = null; });
+            onWindow('pointercancel', e => { if (drag && e.pointerId === drag.pointerId) cancelDrag(true); });
+            onWindow('blur', () => cancelDrag(true));
+            on('lostpointercapture', () => { if (drag) cancelDrag(true); });
             onWindow('pointerup', e => {
-                if (!drag || e.pointerId !== drag.id) return;
+                if (!drag || e.pointerId !== drag.pointerId) return;
                 const move = drag;
                 drag = null;
-                if (!move.active) return;
+                if (!move.active) { clearVisual(move, true); return; }
                 suppress = true;
                 setTimeout(() => { suppress = false; }, 0);
-                const target = document.elementFromPoint(e.clientX, e.clientY);
-                const slot = slotAt(target);
-                if (!slot || slot.disabled) { clearDrag(move); return; }
-                const {item, resize} = move;
-                let start = item.start, end = item.end;
-                if (item.allDay || slot.day) {
-                    const dest = this.time(w, slot.start);
-                    if (resize) end = dest.startOfDay().add({days: 1}).epochMilliseconds;
-                    else {
-                        const origin = this.time(w, start);
-                        const days = origin.toPlainDate().until(dest.toPlainDate()).days;
-                        start = origin.add({days}).epochMilliseconds;
-                        end = item.allDay ? this.time(w, end).add({days}).epochMilliseconds : start + item.end - item.start;
-                    }
-                } else {
-                    const rect = target.closest('.sw-slot-row').getBoundingClientRect();
-                    const fraction = Math.max(0, Math.min(.999999, (e.clientY - rect.top) / rect.height));
-                    const snapMs = snap * 60000;
-                    const offset = Math.floor(fraction * (slot.end - slot.start) / snapMs) * snapMs;
-                    if (resize) end = Math.min(slot.end, slot.start + offset + snapMs);
-                    else { start = slot.start + offset; end = start + item.end - item.start; }
-                }
-                const handled = input(item, slot.resource, resize, start, end, false, false);
-                const pending = handled && root.contains(item.node) && item.node.hasAttribute('aria-busy');
-                if (!pending) clearDrag(move);
+                const proposal = this.proposal(w, move, e.clientX, e.clientY);
+                const handled = proposal &&
+                    input(move.item, proposal.resource, move.resize, proposal.start, proposal.end, false, false);
+                if (move.frame) { cancelAnimationFrame(move.frame); move.frame = 0; }
+                root.classList.remove('sw-drag-active');
+                const pending = handled && root.contains(move.item.node) && move.item.node.hasAttribute('aria-busy');
+                if (!pending) clearVisual(move, true);
             });
         }
     },
@@ -1463,16 +1960,51 @@ const SyphaxBrowser = {
     sw_calendar_modified: id => Sw.run(() => { Sw.cancel(SwCalendar.get(id).request); }),
     sw_calendar_commit: (id, grid) => Sw.run(() => {
         const w = SwCalendar.get(id);
+        const gridNode = Sw.node(grid);
+        const previousView = w.view;
         const active = document.activeElement;
-        const grip = active?.matches('.sw-resize');
-        const previous = w.links.get(grip ? active.previousElementSibling : active);
-        Sw.replace(w.root, Sw.node(grid));
-        if (!previous || Sw.widgets.get(w.root) !== w) return;
+        const grip = active?.closest?.('.sw-resize');
+        const activeItem = w.grips.get(grip) || w.links.get(active);
+        const activeEdge = grip ? (grip.classList.contains('sw-resize-start') ? 'start' : 'end') : null;
+        const shell = w.root.closest('.calendar-shell');
+        const scrollTop = shell ? shell.scrollTop : 0;
+        const scrollLeft = shell ? shell.scrollLeft : 0;
+        SwCalendar.layout(w, gridNode);
+        Sw.replace(w.root, gridNode);
+        if (shell) {
+            if (previousView !== w.view && previousView) {
+                shell.scrollLeft = 0;
+                if (w.view === 'day' || w.view === 'week') {
+                    let minute = w.days[0]?.from ?? w.axis.start;
+                    const now = Date.now();
+                    const today = w.days.find(day => now >= day.start && now < day.end);
+                    if (today) {
+                        const nowMinute = SwCalendar.minuteOf(w, now);
+                        if (nowMinute > minute) minute = nowMinute;
+                    }
+                    shell.scrollTop = Math.max(0, (minute - w.axis.start) * SwCalendar.minuteHeight - 20);
+                } else shell.scrollTop = 0;
+            } else {
+                shell.scrollTop = scrollTop;
+                shell.scrollLeft = scrollLeft;
+                if (!previousView && (w.view === 'day' || w.view === 'week')) {
+                    let minute = w.days[0]?.from ?? w.axis.start;
+                    const now = Date.now();
+                    const today = w.days.find(day => now >= day.start && now < day.end);
+                    if (today) {
+                        const nowMinute = SwCalendar.minuteOf(w, now);
+                        if (nowMinute > minute) minute = nowMinute;
+                    }
+                    shell.scrollTop = Math.max(0, (minute - w.axis.start) * SwCalendar.minuteHeight - 20);
+                }
+            }
+        }
+        if (!activeItem || Sw.widgets.get(w.root) !== w) return;
         for (const node of w.root.querySelectorAll('.sw-item')) {
             const current = w.links.get(node);
-            if (current?.low === previous.low && current.high === previous.high) {
-                const control = grip && node.nextElementSibling?.matches('.sw-resize') ? node.nextElementSibling : node;
-                control.focus({preventScroll: true});
+            if (current?.low === activeItem.low && current.high === activeItem.high) {
+                const control = activeEdge && current.grips?.[activeEdge] ? current.grips[activeEdge] : node;
+                control.focus({ preventScroll: true });
                 break;
             }
         }
@@ -1485,13 +2017,13 @@ const SyphaxBrowser = {
     sw_calendar_dates: (id, anchor, months, days, week, month, dates, count, weekday) => Sw.run(() => {
         const w = SwCalendar.get(id);
         let date = SwCalendar.time(w, anchor).toPlainDate();
-        if (week) date = date.subtract({days: (date.dayOfWeek - week + 7) % 7});
-        if (month) date = date.with({day: 1});
-        date = date.add({months, days});
+        if (week) date = date.subtract({ days: (date.dayOfWeek - week + 7) % 7 });
+        if (month) date = date.with({ day: 1 });
+        date = date.add({ months, days });
         if (month) count = date.daysInMonth;
         HEAP32[weekday >> 2] = date.dayOfWeek;
         for (let i = 0; i <= count; ++i)
-            HEAPF64[(dates >> 3) + i] = date.add({days: i}).toZonedDateTime(w.timeZone).epochMilliseconds;
+            HEAPF64[(dates >> 3) + i] = date.add({ days: i }).toZonedDateTime(w.timeZone).epochMilliseconds;
         return count;
     }),
     sw_calendar_collect: (id, content) => Sw.run(() => {
@@ -1525,43 +2057,30 @@ const SyphaxBrowser = {
             root.append(heading);
             if (!custom || !SwCalendar.part(w, heading, 1, start, end, -1, resource)) heading.textContent = Sw.text(name);
         }
-        const day = {day: true, start, end, resource, rows: []};
+        const day = { day: true, start, end, resource, from, until, step, custom, fields: SwCalendar.fields(w, start) };
         w.slots.set(root, day);
         if (!step) return;
-        const date = SwCalendar.time(w, start);
-        const at = minute => minute === 1440 ? end : date.withPlainTime({
-            hour: Math.floor(minute / 60), minute: minute % 60
-        }).epochMilliseconds;
-        const stop = at(until);
-        let first = true;
-        for (let time = at(from); time < stop; time += step * 60000) {
-            const row = document.createElement('div');
-            row.className = 'sw-slot-row';
-            const slot = SwCalendar.button('sw-slot');
-            const next = Math.min(stop, time + step * 60000);
-            const local = SwCalendar.time(w, time);
-            const minute = local.hour * 60 + local.minute;
-            const last = SwCalendar.time(w, next - 1);
-            slot.disabled = !_sw_client_calendar_working(w.state, resource, local.dayOfWeek, minute, last.hour * 60 + last.minute + 1);
-            slot.tabIndex = first && !slot.disabled ? 0 : -1;
-            if (!slot.disabled) first = false;
-            row.append(slot);
-            root.append(row);
-            if (!custom || !SwCalendar.part(w, slot, 2, time, next, -1, resource)) slot.textContent = w.clock.format(time);
-            const info = {start: time, end: next, resource, disabled: slot.disabled, row};
-            day.rows.push(info);
-            w.slots.set(row, info);
-        }
+        const lane = document.createElement('div');
+        lane.className = 'sw-all-day-lane';
+        const body = document.createElement('div');
+        body.className = 'sw-day-body';
+        const slots = document.createElement('div');
+        slots.className = 'sw-slot-layer';
+        const events = document.createElement('div');
+        events.className = 'sw-event-layer';
+        body.append(slots, events);
+        root.append(lane, body);
+        Object.assign(day, { allday: lane, body, slots, events });
     }),
     sw_calendar_place: (id, section, index, low, high, source, start, end, title, href, classes, allDay,
                         readOnly, continuation, change, resize, edited, custom) => Sw.run(() => {
         const w = SwCalendar.get(id);
         const root = Sw.node(section);
         const day = w.slots.get(root);
+        if (!day?.day || !Number.isFinite(start) || !Number.isFinite(end) || !(end > start)) return;
+        const view = SwCalendar.viewOf(root);
         const first = Math.max(start, day.start), last = Math.min(end, day.end);
-        const slot = !allDay && day.rows.find(r => first < r.end && last > r.start);
-        if (day.rows.length && !allDay && !slot) return;
-        const row = slot ? slot.row : root;
+        if (!(last > first)) return;
         const node = source ? Sw.node(source).cloneNode(true) : href ? document.createElement('a') : SwCalendar.button('');
         if (continuation) {
             node.removeAttribute('id');
@@ -1574,19 +2093,17 @@ const SyphaxBrowser = {
         node.classList.toggle('sw-all-day', !!allDay);
         if (change) node.setAttribute('aria-busy', 'true');
         if (!readOnly && w.movable) node.style.touchAction = 'none';
-        const item = {node, low, high, resource: day.resource, start, end, allDay, readOnly, change};
+        const item = {
+            node, low, high, resource: day.resource, start, end, allDay, readOnly, change, custom,
+            title: title ? Sw.text(title) : '', grips: null, gripList: [], geom: null
+        };
         w.links.set(node, item);
-        if (allDay && day.rows.length) root.insertBefore(node, day.rows[0].row);
-        else row.append(node);
+        const host = day.events && !allDay ? day.events : day.allday && allDay ? day.allday : root;
+        host.append(node);
         if (!custom || !SwCalendar.part(w, node, 3, first, last, index, day.resource)) {
             if (!source) {
                 node.textContent = title ? Sw.text(title) : '';
-                if (!allDay) {
-                    const time = document.createElement('time');
-                    time.dateTime = new Date(start).toISOString();
-                    time.textContent = w.clock.format(start) + '–' + w.clock.format(end) + ' ';
-                    node.prepend(time);
-                }
+                if (view === 'agenda' && !allDay) node.prepend(document.createElement('time'));
             } else if (edited) {
                 node.querySelectorAll('time[datetime]').forEach((time, i) => {
                     const value = i ? end : start;
@@ -1595,12 +2112,20 @@ const SyphaxBrowser = {
                 });
             }
         }
-        if (resize) {
-            const grip = SwCalendar.button('sw-resize');
-            grip.setAttribute('aria-label', w.resizeLabel + ' ' + node.textContent);
-            grip.style.touchAction = 'none';
-            node.after(grip);
-            if (!custom || !SwCalendar.part(w, grip, 4, first, last, index, day.resource)) grip.textContent = '↕';
+        if (resize && !allDay && (view === 'day' || view === 'week')) {
+            item.grips = {};
+            const addGrip = edge => {
+                const grip = SwCalendar.button('sw-resize sw-resize-' + edge);
+                grip.style.touchAction = 'none';
+                if (change) grip.style.visibility = 'hidden';
+                if (!custom || !SwCalendar.part(w, grip, 4, first, last, index, day.resource)) grip.textContent = '↕';
+                w.grips.set(grip, item);
+                host.append(grip);
+                item.grips[edge] = grip;
+                item.gripList.push(grip);
+            };
+            if (start >= day.start && start < day.end) addGrip('start');
+            if (end <= day.end && end > day.start) addGrip('end');
         }
     }),
     sw_calendar_request: (id, start, end, fn, ctx) => Sw.run(() => {
@@ -1632,6 +2157,7 @@ const SyphaxBrowser = {
                 value.change = active ? handle : 0;
                 if (active) node.setAttribute('aria-busy', 'true');
                 else node.removeAttribute('aria-busy');
+                for (const grip of value.gripList || []) grip.style.visibility = active ? 'hidden' : '';
             }
         };
         const handle = Sw.task(() => {

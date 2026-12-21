@@ -260,17 +260,25 @@ static i32 render(calendar* state) {
     sw_set_class(grid, views[desc->view], true);
     sw_set_attr(grid, "role", "group");
     sw_set_style(grid, "display", "grid");
-    if (desc->view == SW_WEEK || desc->view == SW_MONTH)
+    if (desc->view == SW_MONTH)
         sw_set_style(grid, "grid-template-columns", "repeat(7, minmax(0, 1fr))");
+    else if (desc->view == SW_WEEK)
+        sw_set_style(grid, "grid-template-columns", "var(--sw-gutter, 3.75rem) repeat(7, minmax(0, 1fr))");
+    else if (desc->view == SW_DAY)
+        sw_set_style(grid, "grid-template-columns", "var(--sw-gutter, 3.75rem) minmax(0, 1fr)");
+    else
+        sw_set_style(grid, "grid-template-columns", "minmax(0, 1fr)");
     if (state->length > 1) qsort(state->entries, state->length, sizeof(entry), by_time);
     const i32 step = desc->view == SW_WEEK || desc->view == SW_DAY ? (i32)desc->slot_minutes : 0;
     const b8 custom = desc->render != NULL;
     b8 unassigned = !state->resource_count;
     for (sz i = 0; i < state->length; ++i) {
         entry* value = &state->entries[i];
-        value->lane = lane(state, value->item.resource);
-        if (value->lane < 0 && value->item.range.start_ms < state->visible.end_ms &&
-            value->item.range.end_ms > state->visible.start_ms) unassigned = true;
+        const sw_id resource = value->pending.change ? value->pending.resource : value->item.resource;
+        const sw_range range = value->pending.change ? value->pending.range : value->item.range;
+        value->lane = lane(state, resource);
+        if (value->lane < 0 && range.start_ms < state->visible.end_ms && range.end_ms > state->visible.start_ms)
+            unassigned = true;
     }
     i32 rc = 1;
     for (i32 day = 0; day < state->count && rc > 0; ++day) {
@@ -289,13 +297,13 @@ static i32 render(calendar* state) {
             for (sz i = 0; i < state->length && rc > 0; ++i) {
                 const entry* value = &state->entries[i];
                 const sw_calendar_item* item = &value->item;
-                if (item->range.start_ms >= end) break;
-                if (item->range.end_ms <= start || value->lane != r) continue;
-                const b8 continuation = day && item->range.start_ms < start;
+                const sw_range range = value->pending.change ? value->pending.range : item->range;
+                if (range.start_ms >= end || range.end_ms <= start || value->lane != r) continue;
+                const b8 continuation = range.start_ms < start;
                 rc = sw_calendar_place(state->root, section, i, (u32)item->id, (u32)(item->id >> 32), value->source,
-                    (f64)item->range.start_ms, (f64)item->range.end_ms, item->title, item->href, item->class_name, item->all_day,
+                    (f64)range.start_ms, (f64)range.end_ms, item->title, item->href, item->class_name, item->all_day,
                     item->read_only, continuation, value->pending.change,
-                    desc->resizable && !item->read_only && item->range.end_ms <= end, value->edited, custom);
+                    desc->resizable && !item->read_only, value->edited, custom);
             }
         }
     }
@@ -328,7 +336,6 @@ i32 sw_client_calendar_refresh(calendar* state) {
 
 static i32 show(calendar* state, sw_calendar_view view, i64 anchor, i32 periods) {
     if ((u32)view > SW_AGENDA || anchor < -TIME_LIMIT || anchor > TIME_LIMIT) return -SW_INVALID;
-    if (pending(state)) return -SW_BUSY;
     sw_calendar_desc* desc = &state->desc;
     const b8 month = view == SW_MONTH;
     const i32 span = view == SW_DAY ? 1 : month ? 31 : view == SW_WEEK ? 7 : (i32)desc->agenda_days;
@@ -473,7 +480,6 @@ b8 sw_calendar_set_resources(sw_node root, const sw_resource* resources, sz coun
     calendar* state = edit(root);
     if (!state) return false;
     if (count && !resources) return sw_client_check(-SW_INVALID);
-    if (pending(state)) return sw_client_check(-SW_BUSY);
     if (count > SIZE_MAX / sizeof(sw_resource)) return sw_client_check(-SW_LIMIT);
     sw_resource* values = count ? calloc(count, sizeof(*values)) : NULL;
     if (count && !values) return sw_client_check(-SW_LIMIT);
@@ -494,7 +500,6 @@ b8 sw_calendar_set_hours(sw_node root, const sw_work_hours* hours, sz count) {
     calendar* state = edit(root);
     if (!state) return false;
     if (count && !hours) return sw_client_check(-SW_INVALID);
-    if (pending(state)) return sw_client_check(-SW_BUSY);
     if (count > SIZE_MAX / sizeof(*hours)) return sw_client_check(-SW_LIMIT);
     for (sz i = 0; i < count; ++i) {
         if (!hours[i].weekdays || hours[i].weekdays > 127 || hours[i].start_minute >= hours[i].end_minute ||
