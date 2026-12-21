@@ -528,10 +528,11 @@ b8 sw_calendar_resolve(sw_handle change, b8 accepted) {
     if (!value) return sw_client_check(-SW_STALE);
     const sw_calendar_event event = value->pending;
     sw_cancel(change);
-    if (!accepted) return true;
-    value->item.range = event.range;
-    value->item.resource = event.resource;
-    value->edited = true;
+    if (accepted) {
+        value->item.range = event.range;
+        value->item.resource = event.resource;
+        value->edited = true;
+    }
     return sw_client_check(changed(state));
 }
 

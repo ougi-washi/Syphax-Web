@@ -1314,6 +1314,8 @@ const SyphaxBrowser = {
             w.localize();
             Sw.widgets.set(root, w);
             const on = (type, fn) => root.addEventListener(type, fn, {signal: controller.signal});
+            const onWindow = (type, fn) =>
+                window.addEventListener(type, fn, {signal: controller.signal});
             const slotAt = node => w.slots.get(node?.closest('.sw-slot-row, .sw-resource, .sw-date'));
             const itemAt = node => {
                 const grip = node.closest('.sw-resize');
@@ -1333,6 +1335,8 @@ const SyphaxBrowser = {
                 node.style.removeProperty('z-index');
                 node.style.removeProperty('pointer-events');
                 node.style.removeProperty('transform');
+                node.style.removeProperty('will-change');
+                node.style.removeProperty('transition');
                 node.classList.remove('sw-dragging');
                 if (move.grip) move.grip.style.removeProperty('visibility');
             };
@@ -1374,14 +1378,26 @@ const SyphaxBrowser = {
             });
             on('dragstart', e => { if (drag) e.preventDefault(); });
             on('pointerdown', e => {
+                clearDrag(drag);
+                drag = null;
                 suppress = false;
                 const item = itemAt(e.target);
                 const resize = !!e.target.closest('.sw-resize');
                 if (!item || item.readOnly || item.change || e.button !== 0 || !e.isPrimary || !(resize || w.movable)) return;
                 drag = {item, resize, x: e.clientX, y: e.clientY, id: e.pointerId};
             });
-            on('pointermove', e => {
+            onWindow('pointermove', e => {
                 if (!drag || e.pointerId !== drag.id) return;
+                if (e.pointerType !== 'touch' && e.buttons === 0) {
+                    clearDrag(drag);
+                    drag = null;
+                    return;
+                }
+                if (!root.contains(drag.item.node)) {
+                    clearDrag(drag);
+                    drag = null;
+                    return;
+                }
                 if (!drag.active) {
                     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
                     drag.active = true;
@@ -1392,27 +1408,29 @@ const SyphaxBrowser = {
                     node.style.position = 'relative';
                     node.style.zIndex = '10';
                     node.style.pointerEvents = 'none';
+                    node.style.transition = 'none';
+                    node.style.willChange = 'transform';
                     node.classList.add('sw-dragging');
                     if (drag.grip) drag.grip.style.visibility = 'hidden';
                 }
                 if (!drag.resize) {
                     drag.item.node.style.transform =
-                        `translate(${e.clientX - drag.x}px, ${e.clientY - drag.y}px)`;
+                        `translate3d(${e.clientX - drag.x}px, ${e.clientY - drag.y}px, 0)`;
                 }
             });
-            on('pointercancel', () => { clearDrag(drag); drag = null; });
+            onWindow('pointercancel', () => { clearDrag(drag); drag = null; });
+            onWindow('blur', () => { clearDrag(drag); drag = null; });
             on('lostpointercapture', () => { clearDrag(drag); drag = null; });
-            on('pointerup', e => {
+            onWindow('pointerup', e => {
                 if (!drag || e.pointerId !== drag.id) return;
                 const move = drag;
                 drag = null;
                 if (!move.active) return;
-                clearDrag(move);
                 suppress = true;
                 setTimeout(() => { suppress = false; }, 0);
-                const node = document.elementFromPoint(e.clientX, e.clientY);
-                const slot = slotAt(node);
-                if (!slot || slot.disabled) return;
+                const target = document.elementFromPoint(e.clientX, e.clientY);
+                const slot = slotAt(target);
+                if (!slot || slot.disabled) { clearDrag(move); return; }
                 const {item, resize} = move;
                 let start = item.start, end = item.end;
                 if (item.allDay || slot.day) {
@@ -1425,14 +1443,16 @@ const SyphaxBrowser = {
                         end = item.allDay ? this.time(w, end).add({days}).epochMilliseconds : start + item.end - item.start;
                     }
                 } else {
-                    const rect = node.closest('.sw-slot-row').getBoundingClientRect();
+                    const rect = target.closest('.sw-slot-row').getBoundingClientRect();
                     const fraction = Math.max(0, Math.min(.999999, (e.clientY - rect.top) / rect.height));
                     const snapMs = snap * 60000;
                     const offset = Math.floor(fraction * (slot.end - slot.start) / snapMs) * snapMs;
                     if (resize) end = Math.min(slot.end, slot.start + offset + snapMs);
                     else { start = slot.start + offset; end = start + item.end - item.start; }
                 }
-                input(item, slot.resource, resize, start, end, false, false);
+                const handled = input(item, slot.resource, resize, start, end, false, false);
+                const pending = handled && root.contains(item.node) && item.node.hasAttribute('aria-busy');
+                if (!pending) clearDrag(move);
             });
         }
     },
