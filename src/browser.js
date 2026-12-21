@@ -1294,7 +1294,7 @@ const SyphaxBrowser = {
                     if (w.language === lang && w.catalog === catalog) return;
                     const redraw = !!w.language;
                     w.day = new Intl.DateTimeFormat(lang, {timeZone, dateStyle: 'medium'});
-                    w.clock = new Intl.DateTimeFormat(lang, {timeZone, hour: '2-digit', minute: '2-digit', timeZoneName: 'short'});
+                    w.clock = new Intl.DateTimeFormat(lang, {timeZone, hour: '2-digit', minute: '2-digit'});
                     w.language = lang;
                     w.catalog = catalog;
                     w.resizeLabel = SwLocale.translate(catalog, lang, 'Resize');
@@ -1326,6 +1326,16 @@ const SyphaxBrowser = {
             };
             let drag = null;
             let suppress = false;
+            const clearDrag = move => {
+                if (!move || move.resize) return;
+                const node = move.item.node;
+                node.style.removeProperty('position');
+                node.style.removeProperty('z-index');
+                node.style.removeProperty('pointer-events');
+                node.style.removeProperty('transform');
+                node.classList.remove('sw-dragging');
+                if (move.grip) move.grip.style.removeProperty('visibility');
+            };
             on('click', e => {
                 if (suppress) { e.preventDefault(); return; }
                 if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
@@ -1339,7 +1349,7 @@ const SyphaxBrowser = {
                 }
             });
             on('keydown', e => {
-                if (e.key === 'Escape') { drag = null; return; }
+                if (e.key === 'Escape') { clearDrag(drag); drag = null; return; }
                 const grip = e.target.closest('.sw-resize');
                 const item = itemAt(e.target);
                 const direction = ['ArrowUp', 'ArrowLeft'].includes(e.key) ? -1 :
@@ -1371,19 +1381,33 @@ const SyphaxBrowser = {
                 drag = {item, resize, x: e.clientX, y: e.clientY, id: e.pointerId};
             });
             on('pointermove', e => {
-                if (!drag || e.pointerId !== drag.id || drag.active) return;
-                if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) >= 5) {
+                if (!drag || e.pointerId !== drag.id) return;
+                if (!drag.active) {
+                    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
                     drag.active = true;
                     root.setPointerCapture(e.pointerId);
+                    if (drag.resize) return;
+                    const node = drag.item.node;
+                    drag.grip = node.nextElementSibling?.matches('.sw-resize') ? node.nextElementSibling : null;
+                    node.style.position = 'relative';
+                    node.style.zIndex = '10';
+                    node.style.pointerEvents = 'none';
+                    node.classList.add('sw-dragging');
+                    if (drag.grip) drag.grip.style.visibility = 'hidden';
+                }
+                if (!drag.resize) {
+                    drag.item.node.style.transform =
+                        `translate(${e.clientX - drag.x}px, ${e.clientY - drag.y}px)`;
                 }
             });
-            on('pointercancel', () => { drag = null; });
-            on('lostpointercapture', () => { drag = null; });
+            on('pointercancel', () => { clearDrag(drag); drag = null; });
+            on('lostpointercapture', () => { clearDrag(drag); drag = null; });
             on('pointerup', e => {
                 if (!drag || e.pointerId !== drag.id) return;
                 const move = drag;
                 drag = null;
                 if (!move.active) return;
+                clearDrag(move);
                 suppress = true;
                 setTimeout(() => { suppress = false; }, 0);
                 const node = document.elementFromPoint(e.clientX, e.clientY);
