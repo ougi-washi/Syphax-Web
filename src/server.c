@@ -3570,7 +3570,11 @@ static i32 sw_http_send_file(sw_connection* connection, const c8* path) {
         return sw_http_replyf(connection, 404, "text/plain; charset=utf-8", "File not found");
     }
 
+#ifdef _WIN32
+    if ((st.st_mode & _S_IFDIR) != 0) {
+#else
     if (S_ISDIR(st.st_mode)) {
+#endif
         return sw_http_replyf(connection, 403, "text/plain; charset=utf-8", "Directory listing not allowed");
     }
     if (st.st_size < 0 || (uintmax_t)st.st_size > (uintmax_t)SIZE_MAX) {
